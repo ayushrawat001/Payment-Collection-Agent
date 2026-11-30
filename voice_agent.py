@@ -499,14 +499,19 @@ def generate_call_summary(customer, messages):
     - If no clear commitment was made, mention
         "No clear payment date or commitment provided."
 
-    Next Step:
-    - Recommend one appropriate action based on all three points.
-    - If identity is not verified, recommend an appropriate
-        identity verification follow-up without disclosing loan details.
-    - If the customer requested a callback, consider that request.
-    - If a payment date was promised, recommend following up
-        with the exact date the comes just one day before the promised date.
-    - Do not suggest actions unsupported by the conversation.
+   Next Step:
+    - Recommend exactly one action based on the conversation.
+    - If the customer promises payment by a specific date, calculate the date
+    exactly one calendar day before the promised date.
+    - Mention the calculated date explicitly using ordinal format
+    (e.g., 19th November), not phrases like "one day before".
+    - If the customer mentions only a day without a month or year,
+    mention only the previous day (e.g., 19th).
+    - Never use the loan due date or any other date as a payment commitment.
+    - If no payment date is promised, do not invent or calculate a reminder date.
+    - If identity is unverified, recommend identity verification first.
+    - If a callback is requested, recommend arranging that callback.
+    - Never invent dates or commitments.
 
 
     Important Instructions:
@@ -549,7 +554,7 @@ test_messages = [
     {"role": "agent", "text": "जी, आपके पर्सनल लोन का टोटल आउटस्टैंडिंग अमाउंट ₹20,000 है।"},
     {"role": "customer", "text": "मेरे पास अभी पैसे नहीं हैं।"},
     {"role": "agent", "text": "जी, मैं आपकी स्थिति समझ सकती हूँ। अभी हमारे पास UPI, डेबिट या क्रेडिट कार्ड, और बैंक ट्रांसफर के ज़रिए भुगतान करने का विकल्प उपलब्ध है। बाकी जानकारी के लिए आप हमारे अधिकृत सपोर्ट टीम से संपर्क कर सकते हैं। क्या आप इनमें से किसी तरीके से भुगतान कर पाएंगे?"},
-    {"role": "customer", "text": "Main 20 tareekh tak payment kar dunga."}
+    {"role": "customer", "text": "Main 10 tareekh tak payment kar dunga."}
 ]
 
 result = generate_call_summary(

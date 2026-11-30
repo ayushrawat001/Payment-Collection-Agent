@@ -1,6 +1,8 @@
 let callRecordingBlob = null;
 let callRecordingURL = null;
 
+const BACKEND_URL = "https://payment-collection-agent.onrender.com";
+
 async function loadCallRecording(callId) {
 
     const audioElement = document.getElementById("callRecording");
@@ -153,13 +155,29 @@ document.addEventListener("DOMContentLoaded", () => {
 
             console.log("Generated Call Summary:", data.summary);
 
+            const summaryList = document.getElementById("callSummary");
+
+            summaryList.innerHTML = "";
+
+            data.summary.summary.forEach(point => {
+                const li = document.createElement("li");
+                li.textContent = point;
+                summaryList.appendChild(li);
+            });
+
+            const nextStepText = document.querySelector(
+                ".next-step-content strong"
+            );
+
+            nextStepText.textContent = `Next step: ${data.summary.next_step}`;
+
         } catch (error) {
             console.error("Summary error:", error);
         }
     }
 
     generateCallSummary();
-    
+
     // Fetch the call recording from Render
     loadCallRecording(callData.callId).catch(error => {
         console.error("Unable to load call recording:", error);
