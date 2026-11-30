@@ -6,9 +6,15 @@ import asyncio
 import uuid
 import time
 import threading
+import os
+import subprocess
+import tempfile
+from imageio_ffmpeg import get_ffmpeg_exe
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException,Form, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import Response
+from starlette.background import BackgroundTask
 from voice_agent import (
     process_audio,
     generate_opening_audio,
@@ -24,7 +30,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 
-FFMPEG_PATH = r"C:\Users\AA\MediaGet2\ffmpeg.exe"
+FFMPEG_PATH = get_ffmpeg_exe()
 model = load_silero_vad()
 VAD_CHUNK_SIZE = 512
 model.reset_states()
@@ -47,6 +53,8 @@ app.add_middleware(
 
 
 CUSTOMER_FILE = Path(__file__).parent/"temp_customers.json"
+RECORDINGS_DIR = Path(tempfile.gettempdir()) / "payment_call_recordings"
+
 
 call_kpis= {}
 
@@ -238,6 +246,175 @@ async def translate_endpoint(payload: TranslationRequest):
         raise HTTPException(
             status_code=500,
             detail="Translation failed."
+        )
+
+
+def convert_webm_to_wav(recording_bytes, call_id):
+
+    RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
+
+    # Final WAV location outside TemporaryDirectory
+    wav_path = RECORDINGS_DIR / f"call-{call_id}.wav"
+
+    try:
+        with tempfile.TemporaryDirectory() as temp_dir:
+
+            temp_dir = Path(temp_dir)
+            webm_path = temp_dir / "input.webm"
+
+            # Write uploaded WebM temporarily
+            webm_path.write_bytes(recording_bytes)
+
+            # Convert WebM to WAV
+            command = [
+                FFMPEG_PATH,
+                "-y",
+                "-i", str(webm_path),
+                "-vn",
+                "-ac", "1",
+                "-ar", "16000",
+                "-c:a", "pcm_s16le",
+                str(wav_path)
+            ]
+
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=120
+            )
+
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"FFmpeg conversion failed: {result.stderr[-2000:]}"
+                )
+
+            if not wav_path.exists() or wav_path.stat().st_size <= 44:
+                raise RuntimeError("Generated WAV file is invalid.")
+
+        # Return the location of the saved WAV
+        return wav_path
+
+    except Exception:
+        wav_path.unlink(missing_ok=True)
+        raise
+
+
+@app.post("/api/recordings/{call_id}")
+async def upload_call_recording(
+    call_id: str,
+    cust_id: str = Form(...),
+    recording: UploadFile = File(...)
+):
+    try:
+        # Validate call ID
+        try:
+            safe_call_id = str(uuid.UUID(call_id))
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid call ID."
+            )
+
+        # Read uploaded WebM data
+        recording_bytes = await recording.read()
+
+        if not recording_bytes:
+            raise HTTPException(
+                status_code=400,
+                detail="Empty recording received."
+            )
+
+        # Convert and temporarily save WAV
+        wav_path = await asyncio.to_thread(
+            convert_webm_to_wav,
+            recording_bytes,
+            safe_call_id
+        )
+
+        print("WAV conversion successful")
+        print("Call ID:", safe_call_id)
+        print("Customer ID:", cust_id)
+        print("WAV saved at:", wav_path)
+        print("WAV size:", wav_path.stat().st_size, "bytes")
+
+        # Return JSON confirmation instead of WAV bytes
+        return {
+            "message": "Recording saved temporarily.",
+            "call_id": safe_call_id,
+            "filename": wav_path.name,
+            "size_bytes": wav_path.stat().st_size
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        print("Recording conversion error:", repr(error))
+
+        raise HTTPException(
+            status_code=500,
+            detail="Recording conversion failed."
+        )
+
+
+def delete_recording_file(file_path: Path):
+    try:
+        file_path.unlink(missing_ok=True)
+        print("Temporary recording deleted:", file_path.name)
+
+    except OSError as error:
+        print("Recording cleanup failed:", repr(error))
+
+
+@app.get("/api/recordings/{call_id}")
+async def get_call_recording(call_id: str):
+
+    try:
+        # Validate call ID
+        try:
+            safe_call_id = str(uuid.UUID(call_id))
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid call ID."
+            )
+
+        # Find the saved WAV file
+        wav_path = RECORDINGS_DIR / f"call-{safe_call_id}.wav"
+
+        if not wav_path.is_file():
+            raise HTTPException(
+                status_code=404,
+                detail="Recording not found or already fetched."
+            )
+
+        print("Sending recording:", wav_path.name)
+        print("File size:", wav_path.stat().st_size, "bytes")
+
+        # Send WAV and delete it after response delivery
+        return FileResponse(
+            path=str(wav_path),
+            media_type="audio/wav",
+            headers={
+                "Content-Disposition":
+                    f'inline; filename="call-{safe_call_id}.wav"'
+            },
+            background=BackgroundTask(
+                delete_recording_file,
+                wav_path
+            )
+        )
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        print("Recording fetch error:", repr(error))
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to fetch recording."
         )
 
 

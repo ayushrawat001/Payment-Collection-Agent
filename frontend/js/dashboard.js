@@ -1,4 +1,3 @@
-
 // ========================================
 // API CONFIGURATION
 // ========================================
@@ -794,10 +793,6 @@ function renderOverdueByProduct(customers) {
     }
 
 
-    // Find highest overdue amount
-    const maximumAmount = Math.max(
-        ...products.map(product => product.amount)
-    );
 
 
     // Generate each product row
@@ -828,7 +823,7 @@ function renderOverdueByProduct(customers) {
 
         // Bar width relative to the largest product
         const barWidth =
-            (product.amount / maximumAmount) * 100;
+            (product.amount / totalOverdue) * 100;
 
         fill.style.width = `${barWidth}%`;
 
