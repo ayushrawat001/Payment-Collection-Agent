@@ -13,7 +13,7 @@ from imageio_ffmpeg import get_ffmpeg_exe
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException,Form, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import Response
+from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 from voice_agent import (
     process_audio,
