@@ -23,6 +23,7 @@
 @media (max-width: 1100px) {
     .call-ended-layout {
         grid-template-columns: 240px minmax(0, 1fr);
+        padding: 0px 30px;
     }
 }
 
@@ -31,6 +32,7 @@
         grid-template-columns: 1fr;
         width: calc(100% - 24px);
         margin: 14px auto;
+        padding: 0px 16px;
     }
 }
 
@@ -348,10 +350,16 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    width: auto;
+    min-width: 0;
+}
+
+.recording-actions > button {
+    flex: 0 0 auto;
+    white-space: nowrap;
 }
 
 .recording-actions .btn {
-    white-space: nowrap;
     font-size: 10px;
     padding: 9px 10px;
 }
@@ -375,6 +383,66 @@
     cursor: pointer;
 }
 
+.next-customer-btn i {
+    flex-shrink: 0;
+}
+
+
+@media (max-width: 768px) {
+
+    /* RECORDING CARD */
+
+    .recording-card {
+        padding: 14px;
+        width: 100%;
+        box-sizing: border-box;
+    }
+
+    .recording-header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 14px;
+    }
+
+    /* ACTION BUTTONS */
+
+    .recording-actions {
+        display: flex;
+        width: 100%;
+        gap: 8px;
+    }
+
+    .recording-actions > button {
+        flex: 1 1 0;
+        min-width: 0;
+        max-width: 100%;
+        white-space: normal;
+        text-align: center;
+        justify-content: center;
+        overflow-wrap: anywhere;
+        line-height: 1.4;
+        font-size: 11px;
+        padding: 10px 6px;
+    }
+
+    .next-customer-btn i {
+        flex-shrink: 0;
+    }
+
+    /* OTHER CENTER PANEL CARDS */
+
+    .ended-center-panel > .card {
+        width: 100%;
+        box-sizing: border-box;
+    }
+}
+
+@media (max-width: 768px) {
+    .ended-center-panel {
+        width: 100%;
+        min-width: 0;
+    }
+}
 /* =========================================
    AUDIO PLAYER
 ========================================= */

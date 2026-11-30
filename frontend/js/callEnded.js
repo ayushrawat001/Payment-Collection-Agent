@@ -129,6 +129,37 @@ document.addEventListener("DOMContentLoaded", () => {
     const callData = JSON.parse(savedData);
     const customer = callData.customer;
 
+    async function generateCallSummary() {
+        try {
+            const response = await fetch(
+                `${BACKEND_URL}/api/generate-summary`,
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        customer: callData.customer,
+                        messages: callData.messages
+                    })
+                }
+            );
+
+            if (!response.ok) {
+                throw new Error("Failed to generate call summary");
+            }
+
+            const data = await response.json();
+
+            console.log("Generated Call Summary:", data.summary);
+
+        } catch (error) {
+            console.error("Summary error:", error);
+        }
+    }
+
+    generateCallSummary();
+    
     // Fetch the call recording from Render
     loadCallRecording(callData.callId).catch(error => {
         console.error("Unable to load call recording:", error);
@@ -287,7 +318,28 @@ document.addEventListener("DOMContentLoaded", () => {
                         bar.style.flex
                     );
                 });
+                const highestLatency = Math.max(
+                    data.stt_avg,
+                    data.llm_avg,
+                    data.tts_avg
+                );
+
+                const performanceNote = document.getElementById("performanceNote");
+
+                if (highestLatency === data.stt_avg) {
+                    performanceNote.textContent =
+                        "Speech recognition took longer than the other stages. Background noise or unclear speech may have affected transcription time.";
+                }
+                else if (highestLatency === data.llm_avg) {
+                    performanceNote.textContent =
+                        "Response generation took longer than the other stages. The language model needed additional time to process the conversation and generate a reply.";
+                }
+                else {
+                    performanceNote.textContent =
+                        "Voice generation took longer than the other stages. Audio synthesis contributed significantly to the agent's response time.";
+                }
             }
+            
 
         } catch (error) {
             console.error("KPI loading error:", error);

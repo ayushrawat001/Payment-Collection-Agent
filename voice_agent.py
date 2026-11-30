@@ -451,3 +451,110 @@ Your goal is to conduct a respectful, concise, accurate payment collection conve
         # 6. Delete the temporary audio file
         if os.path.exists(audio_path):
             os.remove(audio_path)
+
+def generate_call_summary(customer, messages):
+
+    formatted_messages = []
+
+    for msg in messages:
+
+        if msg["role"] == "agent":
+            speaker = "Agent"
+        else:
+            speaker = "Customer"
+
+        formatted_message = f"{speaker}: {msg['text']}"
+
+        formatted_messages.append(formatted_message)
+
+
+    transcript = "\n".join(formatted_messages)
+    prompt = f"""
+    Analyze the following payment collection call.
+
+    Customer Details:
+    {customer}
+
+    Conversation Transcript:
+    {transcript}
+
+    Generate a call summary with exactly 3 points and 1 next step.
+
+    1. Customer Identity & Loan Details:
+    - State whether customer identity was verified.
+    - If verified, mention the outstanding amount, overdue amount,
+        and loan type if available.
+    - If not verified, clearly mention that identity was not verified.
+    - Never disclose or assume loan details if identity was not verified.
+    - Extract overdue amounts mentioned anywhere in the transcript,
+        including amounts the agent explicitly identifies as due for payment.
+
+    2. Customer Situation:
+    - Describe the customer's financial condition, reason for
+        non-payment, request for a callback, frustration, or concerns.
+    - If nothing was discussed, mention "No specific situation discussed."
+
+    3. Payment Commitment:
+    - Mention the promised payment amount and date if provided.
+    - If no clear commitment was made, mention
+        "No clear payment date or commitment provided."
+
+    Next Step:
+    - Recommend one appropriate action based on all three points.
+    - If identity is not verified, recommend an appropriate
+        identity verification follow-up without disclosing loan details.
+    - If the customer requested a callback, consider that request.
+    - If a payment date was promised, recommend following up
+        with the exact date the comes just one day before the promised date.
+    - Do not suggest actions unsupported by the conversation.
+
+
+    Important Instructions:
+    - Return exactly 3 numbered summary points and 1 next step.
+    - Keep each point concise, ideally within one line.
+    - Point 1: Mention identity verification and verified loan details, if available. 
+    - Point 2: Mention the customer's financial situation, reason for non-payment, or concerns. 
+    - Point 3: Mention the promised payment date and amount, if provided.
+    - Never miss an explicit payment promise, even if the amount is not specified.
+    - If information is unavailable, briefly state "Not specified".
+    - Never invent or assume any details.
+    - Keep the next step to one short, actionable sentence based on the conversation.
+
+    Use short phrases, not paragraphs. Keep each summary point to a maximum of 10-15 words.
+    
+    """
+    response = client.chat.completions(
+    model="sarvam-105b-conversations",
+    max_tokens=500,
+    messages=[
+        {
+            "role": "system",
+            "content": "You are a professional payment collection call analyst. Return only valid JSON."
+        },
+        {
+            "role": "user",
+            "content": prompt
+        }
+    ])
+
+    summary = response.choices[0].message.content
+
+    return summary
+
+test_messages = [
+    {"role": "agent", "text": "नमस्ते, मैं ABC Finance से payment collection assistant बोल रही हूँ। क्या मेरी बात Aarav Sharma जी से हो रही है?"},
+    {"role": "customer", "text": "हाँ।"},
+    {"role": "agent", "text": "धन्यवाद जी, मैं आपके Personal Loan के बकाया भुगतान के संबंध में जानकारी देने के लिए कॉल कर रही हूँ। कृपया बताइए कि आप अपना 12000 कब तक चुका देंगे?"},
+    {"role": "customer", "text": "टोटल आउटस्टैंडिंग कितनी है?"},
+    {"role": "agent", "text": "जी, आपके पर्सनल लोन का टोटल आउटस्टैंडिंग अमाउंट ₹20,000 है।"},
+    {"role": "customer", "text": "मेरे पास अभी पैसे नहीं हैं।"},
+    {"role": "agent", "text": "जी, मैं आपकी स्थिति समझ सकती हूँ। अभी हमारे पास UPI, डेबिट या क्रेडिट कार्ड, और बैंक ट्रांसफर के ज़रिए भुगतान करने का विकल्प उपलब्ध है। बाकी जानकारी के लिए आप हमारे अधिकृत सपोर्ट टीम से संपर्क कर सकते हैं। क्या आप इनमें से किसी तरीके से भुगतान कर पाएंगे?"},
+    {"role": "customer", "text": "Main 20 tareekh tak payment kar dunga."}
+]
+
+result = generate_call_summary(
+    customer={"name": "Aarav", "loan_type": "Personal Loan"},
+    messages=test_messages
+)
+
+print("Generated Summary:", result)

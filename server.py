@@ -22,7 +22,8 @@ from voice_agent import (
     classify_identity,
     generate_speech_response,
     stream_speech_response,
-    translate_messages
+    translate_messages,
+    generate_call_summary
 )
 from silero_vad import load_silero_vad
 from scipy.io import wavfile
@@ -226,6 +227,33 @@ def get_kpi(call_id:str):
 class TranslationRequest(BaseModel):
     messages: list[str]
 
+
+class SummaryRequest(BaseModel):
+    customer: dict
+    messages: list[dict]
+
+
+@app.post("/api/generate-summary")
+async def generate_summary_endpoint(payload: SummaryRequest):
+
+    try:
+        summary = await asyncio.to_thread(
+            generate_call_summary,
+            payload.customer,
+            payload.messages
+        )
+
+        return {
+            "summary": summary
+        }
+
+    except Exception as error:
+        print("Summary generation error:", repr(error))
+
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to generate call summary."
+        )
 
 @app.post("/api/translate")
 async def translate_endpoint(payload: TranslationRequest):
