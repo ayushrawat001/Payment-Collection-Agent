@@ -425,19 +425,13 @@
         padding: 10px 6px;
     }
 
-    .next-customer-btn i {
-        flex-shrink: 0;
-    }
-
     /* OTHER CENTER PANEL CARDS */
 
     .ended-center-panel > .card {
         width: 100%;
         box-sizing: border-box;
     }
-}
 
-@media (max-width: 768px) {
     .ended-center-panel {
         width: 100%;
         min-width: 0;
@@ -450,8 +444,10 @@
 .audio-player {
     display: flex;
     align-items: center;
-    gap: 9px;
-    padding: 10px;
+    gap: 10px;
+    width: 100%;
+    padding: 2px;
+    box-sizing: border-box;
     background: var(--color-page);
     border: 1px solid var(--color-border);
     border-radius: 10px;
@@ -476,20 +472,24 @@
 .audio-waveform {
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 3px;
+    justify-content: space-between;
+    gap: 2px;
     flex: 1;
     min-width: 0;
-    height: 32px;
+    height: 38px;
+    cursor: pointer;
     overflow: hidden;
 }
 
+
 .audio-waveform span {
-    width: 3px;
-    flex-shrink: 0;
-    border-radius: 5px;
-    background: var(--color-teal);
-    height: 12px;
+    flex: 1 1 0;
+    max-width: 3px;
+    min-width: 1px;
+    height: var(--bar-height, 50%);
+    border-radius: 3px;
+    background-color: #cbd5e1;
+    transition: background-color 0.15s ease;
 }
 
 .audio-waveform span:nth-child(3n) {
@@ -500,6 +500,10 @@
     height: 17px;
 }
 
+.audio-waveform span.active {
+    background-color: var(--color-teal);
+}
+
 .audio-time,
 .audio-separator {
     font-family: var(--font-body);
@@ -507,6 +511,7 @@
     color: var(--color-muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .audio-download-btn {
@@ -648,7 +653,6 @@
 .ended-transcript-message p {
     grid-column: 2;
     font-family: var(--font-hindi);
-    /* font-size: 13px; */
     font-weight: 400;
     line-height: 1.7;
     color: var(--color-secondary);

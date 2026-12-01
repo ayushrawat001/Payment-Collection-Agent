@@ -973,12 +973,4 @@ initializeCustomerFilters();
 
 loadDashboard();
 
-// // Update total customer count in heading
-// document.getElementById("customerTotalBadge").textContent =
-//     allCustomers.length;
 
-// // Generate product filter chips
-// renderProductFilters(allCustomers);
-
-// // Render customer table
-// filterCustomers();

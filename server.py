@@ -6,7 +6,6 @@ import asyncio
 import uuid
 import time
 import threading
-import os
 import subprocess
 import tempfile
 from imageio_ffmpeg import get_ffmpeg_exe
@@ -360,12 +359,6 @@ async def upload_call_recording(
             safe_call_id
         )
 
-        print("WAV conversion successful")
-        print("Call ID:", safe_call_id)
-        print("Customer ID:", cust_id)
-        print("WAV saved at:", wav_path)
-        print("WAV size:", wav_path.stat().st_size, "bytes")
-
         # Return JSON confirmation instead of WAV bytes
         return {
             "message": "Recording saved temporarily.",
@@ -389,7 +382,6 @@ async def upload_call_recording(
 def delete_recording_file(file_path: Path):
     try:
         file_path.unlink(missing_ok=True)
-        print("Temporary recording deleted:", file_path.name)
 
     except OSError as error:
         print("Recording cleanup failed:", repr(error))
@@ -416,9 +408,6 @@ async def get_call_recording(call_id: str):
                 status_code=404,
                 detail="Recording not found or already fetched."
             )
-
-        print("Sending recording:", wav_path.name)
-        print("File size:", wav_path.stat().st_size, "bytes")
 
         # Send WAV and delete it after response delivery
         return FileResponse(
@@ -457,7 +446,6 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
         "stt": [],
         "llm": [],
         "tts": [],
-        "total_responses": 0
     }
     await websocket.send_json({
         "type": "call_started",
@@ -497,6 +485,10 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
 
             if audio_chunk is None:
                 continue
+
+            if len(audio_chunk) % 2 != 0:
+                continue
+
             pcm_samples = np.frombuffer(audio_chunk, dtype=np.int16)
 
             audio_float = pcm_samples.astype(np.float32) / 32768.0
@@ -508,12 +500,10 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
 
                 audio_tensor = torch.from_numpy(vad_chunk.copy())
                 speech_prob = model(audio_tensor, 16000).item()
-                print(f"VAD Probability: {speech_prob:.3f}")
 
                 if speech_prob >= 0.65:
                     if not speech_started:
                         speech_started = True
-                        print(speech_prob," audible")
                         if active_tts_stop is not None:
                             active_tts_stop.set()
                         async with send_lock:
@@ -528,7 +518,6 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
 
                 if speech_prob < 0.5 and speech_started:
                     silence_chunks += 1
-                    print(speech_prob, "audible not")
 
                     if silence_chunks >= SILENCE_LIMIT:
 
@@ -571,7 +560,6 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
                                     "type": "customer_transcript",
                                     "transcript": customer_message
                                 })
-                            print("Identity result:", identity_result)
 
                             if identity_result == "true":
         
@@ -657,7 +645,6 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
                         if result is not None:
                             call_kpis[call_id]["stt"].append(result["latency"]["stt"])
                             call_kpis[call_id]["llm"].append(result["latency"]["llm"])
-                            call_kpis[call_id]["total_responses"] += 1
 
                             # Send transcript and text response first
                             async with send_lock:
@@ -669,7 +656,7 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
                             # Start TTS generation in the background
                             active_tts_stop = threading.Event()
 
-                            tts_task = asyncio.create_task(
+                            asyncio.create_task(
                                 stream_tts_background(
                                     websocket,
                                     result["answer"],
@@ -683,17 +670,9 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
                         speech_started = False
                         silence_chunks = 0
                     
-
-
-            # 16-bit PCM: each sample occupies 2 bytes
-            if len(audio_chunk) % 2 != 0:
-                print("Invalid PCM chunk: odd number of bytes")
                 continue
             async with send_lock:
                 await websocket.send_text("chunk_received")
-
-    except WebSocketDisconnect:
-        print("Browser audio WebSocket disconnected")
 
     finally:
         if active_tts_stop is not None:

@@ -1,5 +1,4 @@
 import os
-import base64
 import tempfile
 import time
 import json
@@ -165,8 +164,6 @@ def transcribe_audio(audio_bytes, audio_extension):
 
     try:
         with open(audio_path, "rb") as audio_file:
-            stt_start = time.perf_counter()
-
             stt_response = client.speech_to_text.transcribe(
                 file=audio_file,
                 mode="transcribe",
@@ -174,7 +171,6 @@ def transcribe_audio(audio_bytes, audio_extension):
                 language_code="hi-IN"
             )
 
-        stt_latency = time.perf_counter() - stt_start
         customer_message = stt_response.transcript.strip()
 
         if not customer_message:
@@ -384,10 +380,7 @@ Your goal is to conduct a respectful, concise, accurate payment collection conve
         # 3. Generate the agent's text response
         messages.append({
             "role": "user",
-            "content": f"""
-                        Customer details:{customer}
-                        Customer's message:{customer_message}
-                        """
+            "content": customer_message
         })
 
         try:
@@ -546,20 +539,3 @@ def generate_call_summary(customer, messages):
 
     return summary
 
-test_messages = [
-    {"role": "agent", "text": "नमस्ते, मैं ABC Finance से payment collection assistant बोल रही हूँ। क्या मेरी बात Aarav Sharma जी से हो रही है?"},
-    {"role": "customer", "text": "हाँ।"},
-    {"role": "agent", "text": "धन्यवाद जी, मैं आपके Personal Loan के बकाया भुगतान के संबंध में जानकारी देने के लिए कॉल कर रही हूँ। कृपया बताइए कि आप अपना 12000 कब तक चुका देंगे?"},
-    {"role": "customer", "text": "टोटल आउटस्टैंडिंग कितनी है?"},
-    {"role": "agent", "text": "जी, आपके पर्सनल लोन का टोटल आउटस्टैंडिंग अमाउंट ₹20,000 है।"},
-    {"role": "customer", "text": "मेरे पास अभी पैसे नहीं हैं।"},
-    {"role": "agent", "text": "जी, मैं आपकी स्थिति समझ सकती हूँ। अभी हमारे पास UPI, डेबिट या क्रेडिट कार्ड, और बैंक ट्रांसफर के ज़रिए भुगतान करने का विकल्प उपलब्ध है। बाकी जानकारी के लिए आप हमारे अधिकृत सपोर्ट टीम से संपर्क कर सकते हैं। क्या आप इनमें से किसी तरीके से भुगतान कर पाएंगे?"},
-    {"role": "customer", "text": "Main 10 tareekh tak payment kar dunga."}
-]
-
-result = generate_call_summary(
-    customer={"name": "Aarav", "loan_type": "Personal Loan"},
-    messages=test_messages
-)
-
-print("Generated Summary:", result)

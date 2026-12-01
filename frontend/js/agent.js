@@ -19,7 +19,7 @@ let callRecordingBlob = null;
 const BACKEND_URL = "https://payment-collection-agent.onrender.com";
 
 
-const status = document.getElementById("status");
+const statusElement = document.getElementById("status");
 const startBtn = document.getElementById("startBtn");
 const stopBtn = document.getElementById("stopBtn");
 const player = document.getElementById("player");
@@ -106,7 +106,7 @@ async function loadCustomer() {
         document.getElementById("customerName").textContent =
             "Customer could not be loaded.";
 
-        status.textContent = error.message;
+        statusElement.textContent = error.message;
         startBtn.disabled = true;
 
         console.error(error);
@@ -217,12 +217,6 @@ async function startRecording() {
 
             if (event.data && event.data.size > 0) {
                 recordedAudioChunks.push(event.data);
-
-                console.log(
-                    "Recording chunk received:",
-                    event.data.size,
-                    "bytes"
-                );
             }
         };
 
@@ -235,10 +229,6 @@ async function startRecording() {
                     type: callRecorder.mimeType
                 }
             );
-
-            console.log("Call recording completed.");
-            console.log("Recording format:", callRecordingBlob.type);
-            console.log("Recording size:", callRecordingBlob.size);
         };
 
         // Start recording
@@ -479,12 +469,6 @@ async function startRecording() {
         };
 
 
-        
-
-        const options = {
-            mimeType: "audio/webm;codecs=opus"
-        };
-
         // Update call button visibility
         startBtn.hidden = true;
         muteBtn.hidden = false;
@@ -503,10 +487,10 @@ async function startRecording() {
         stopBtn.disabled = false;
 
         // Update status
-        status.textContent = "Recording...";
+        statusElement.textContent = "Recording...";
 
     } catch (error) {
-        status.textContent = "Could not access microphone.";
+        statusElement.textContent = "Could not access microphone.";
         console.error(error);
     }
 }
@@ -514,9 +498,8 @@ async function startRecording() {
 
 // Stop recording
 async function stopRecording() {
-    console.log("end clicked")
     stopBtn.disabled = true;
-    status.textContent = "Ending call...";
+    statusElement.textContent = "Ending call...";
 
     if (processorNode) {
         processorNode.disconnect();
@@ -543,8 +526,6 @@ async function stopRecording() {
         callRecorder.stop();
         });
 
-        console.log("Final Blob:", callRecordingBlob);
-        console.log("Final size:", callRecordingBlob?.size, "bytes");
     }
 
     // Upload completed call recording
@@ -579,7 +560,7 @@ async function stopRecording() {
     isMuted = false;
     muteBtn.classList.remove("muted");
 
-    status.textContent = "Call ended.";
+    statusElement.textContent = "Call ended.";
     stopCallTimer();
 
     document.getElementById("waveform").classList.remove("active");
@@ -593,7 +574,6 @@ async function stopRecording() {
         messages: conversationMessages
     };
 
-    console.log("Messages being saved:", conversationMessages);
     sessionStorage.setItem(
         "endedCallData",
         JSON.stringify(endedCallData)
@@ -644,16 +624,12 @@ async function uploadCallRecording() {
 
     const result = await response.json();
 
-    console.log("Recording uploaded successfully.");
-    console.log("Call ID:", result.call_id);
-    console.log("WAV filename:", result.filename);
-    console.log("WAV size:", result.size_bytes, "bytes");
+
 
     return result;
 }
 
 function addMessage(role, text, englishText = "", intentTag = "") {
-    console.log("Message captured:", role, text);
     conversationMessages.push({
         role: role,
         text: text,
@@ -818,7 +794,7 @@ showEnglishBtn.addEventListener("click", async () => {
 
 
 
-// TEST SCRIPT COPY FUNCTIONALITY
+// SCRIPT QUESTION COPY FUNCTIONALITY
 
 const scriptQuestions = document.querySelectorAll(".script-question");
 
@@ -852,6 +828,5 @@ scriptQuestions.forEach(button => {
 
 // Load customer when the page opens
 loadCustomer();
-// playOpeningGreeting();
 
 

@@ -3,122 +3,188 @@ let callRecordingURL = null;
 
 const BACKEND_URL = "https://payment-collection-agent.onrender.com";
 
+
 async function loadCallRecording(callId) {
 
     const audioElement = document.getElementById("callRecording");
     const playButton = document.getElementById("audioPlayBtn");
     const downloadButton = document.getElementById("audioDownloadBtn");
 
-    if (!audioElement || !playButton || !downloadButton) {
+    const currentTimeText = document.getElementById("audioCurrentTime");
+    const totalTimeText = document.getElementById("audioTotalTime");
+    const waveform = document.getElementById("audioWaveform");
+
+    if (!audioElement || !playButton || !downloadButton || !waveform) {
         throw new Error("Recording UI elements not found.");
     }
-
+    const waveformBars = waveform.querySelectorAll("span");
+    
     playButton.disabled = true;
     downloadButton.disabled = true;
 
-    // Fetch WAV from Render
-    const response = await fetch(
-        `${BACKEND_URL}/api/recordings/${encodeURIComponent(callId)}`,
-        {
-            method: "GET",
-            cache: "no-store"
-        }
-    );
+    // Convert seconds into MM:SS format
+    function formatTime(seconds) {
+        if (!Number.isFinite(seconds)) return "00:00";
 
-    if (!response.ok) {
+        const minutes = Math.floor(seconds / 60);
+        const remainingSeconds = Math.floor(seconds % 60);
 
-        const errorData = await response.json().catch(() => ({}));
-
-        throw new Error(
-            errorData.detail || "Unable to fetch call recording."
-        );
+        return `${String(minutes).padStart(2, "0")}:${String(remainingSeconds).padStart(2, "0")}`;
     }
 
-    // Receive WAV as a Blob
-    const wavBlob = await response.blob();
+    try {
 
-    if (!wavBlob.size) {
-        throw new Error("Received an empty recording.");
-    }
-
-    const contentType = (
-        response.headers.get("content-type") || wavBlob.type
-    ).toLowerCase();
-
-    if (!contentType.includes("audio/wav")) {
-        throw new Error("Invalid recording format received.");
-    }
-
-    callRecordingBlob = wavBlob;
-
-    // Create browser-accessible URL
-    callRecordingURL = URL.createObjectURL(wavBlob);
-
-    audioElement.src = callRecordingURL;
-    audioElement.load();
-
-    playButton.disabled = false;
-    downloadButton.disabled = false;
-
-    console.log("Recording fetched successfully.");
-    console.log("Recording format:", wavBlob.type);
-    console.log("Recording size:", wavBlob.size, "bytes");
-
-    // PLAY / PAUSE
-    playButton.addEventListener("click", async () => {
-
-        try {
-            if (audioElement.paused) {
-                await audioElement.play();
-            } else {
-                audioElement.pause();
+        // FETCH RECORDING FROM RENDER
+        const response = await fetch(
+            `${BACKEND_URL}/api/recordings/${encodeURIComponent(callId)}`,
+            {
+                method: "GET",
+                cache: "no-store"
             }
-        } catch (error) {
-            console.error("Audio playback failed:", error);
-        }
-    });
-
-    // Update the play icon if using Font Awesome icons
-    function updatePlayIcon() {
-        const icon = playButton.querySelector("i");
-
-        if (icon) {
-            icon.classList.toggle("fa-play", audioElement.paused);
-            icon.classList.toggle("fa-pause", !audioElement.paused);
-        }
-
-        playButton.setAttribute(
-            "aria-label",
-            audioElement.paused ? "Play recording" : "Pause recording"
         );
-    }
 
-    audioElement.addEventListener("play", updatePlayIcon);
-    audioElement.addEventListener("pause", updatePlayIcon);
-    audioElement.addEventListener("ended", updatePlayIcon);
-
-    // DOWNLOAD
-    downloadButton.addEventListener("click", () => {
-
-        if (!callRecordingBlob) {
-            console.error("Recording is not available.");
-            return;
+        if (!response.ok) {
+            const errorData = await response.json().catch(() => ({}));
+            throw new Error(
+                errorData.detail || "Unable to fetch call recording."
+            );
         }
 
-        const link = document.createElement("a");
+        // RECEIVE WAV AS BLOB
+        const wavBlob = await response.blob();
 
-        link.href = callRecordingURL;
-        link.download = `call-${callId}.wav`;
+        if (!wavBlob.size) {
+            throw new Error("Received an empty recording.");
+        }
 
-        document.body.appendChild(link);
+        const contentType = (
+            response.headers.get("content-type") || wavBlob.type
+        ).toLowerCase();
 
-        link.click();
+        if (!contentType.includes("audio/wav")) {
+            throw new Error("Invalid recording format received.");
+        }
 
-        link.remove();
+        callRecordingBlob = wavBlob;
 
-        console.log("Recording download initiated.");
-    });
+        // CREATE AUDIO URL
+        callRecordingURL = URL.createObjectURL(wavBlob);
+
+        audioElement.src = callRecordingURL;
+        audioElement.load();
+
+        playButton.disabled = false;
+        downloadButton.disabled = false;
+
+        // LOAD ACTUAL AUDIO DURATION
+        audioElement.addEventListener("loadedmetadata", () => {
+            totalTimeText.textContent = formatTime(audioElement.duration);
+        });
+
+
+        // PLAY / PAUSE
+        playButton.addEventListener("click", async () => {
+            try {
+                if (audioElement.paused) {
+                    await audioElement.play();
+                } else {
+                    audioElement.pause();
+                }
+            } catch (error) {
+                console.error("Audio playback failed:", error);
+            }
+        });
+
+
+        // CHANGE PLAY ICON
+        audioElement.addEventListener("play", () => {
+            playButton.innerHTML = '<i class="fa-solid fa-pause"></i>';
+        });
+
+        audioElement.addEventListener("pause", () => {
+            playButton.innerHTML = '<i class="fa-solid fa-play"></i>';
+        });
+
+
+        // UPDATE CURRENT TIME AND WAVEFORM
+        audioElement.addEventListener("timeupdate", () => {
+
+            const currentTime = audioElement.currentTime;
+            const duration = audioElement.duration;
+
+            currentTimeText.textContent = formatTime(currentTime);
+
+            const progress = duration > 0 ? currentTime / duration : 0;
+
+            const activeBars = Math.floor(
+                progress * waveformBars.length
+            );
+
+            waveformBars.forEach((bar, index) => {
+                bar.classList.toggle("active", index < activeBars);
+            });
+        });
+
+
+        // CLICK WAVEFORM TO SEEK
+        waveform.addEventListener("click", (event) => {
+
+            if (!Number.isFinite(audioElement.duration)) return;
+
+            const rect = waveform.getBoundingClientRect();
+
+            const clickPosition = event.clientX - rect.left;
+
+            const percentage = Math.max(
+                0,
+                Math.min(1, clickPosition / rect.width)
+            );
+
+            audioElement.currentTime =
+                percentage * audioElement.duration;
+        });
+
+
+        // RESET WHEN AUDIO FINISHES
+        audioElement.addEventListener("ended", () => {
+
+            playButton.innerHTML = '<i class="fa-solid fa-play"></i>';
+
+            audioElement.currentTime = 0;
+        });
+
+
+        // DOWNLOAD RECORDING
+        downloadButton.addEventListener("click", () => {
+
+            if (!callRecordingBlob) {
+                console.error("Recording is not available.");
+                return;
+            }
+
+            const link = document.createElement("a");
+
+            link.href = callRecordingURL;
+            link.download = `call-${callId}.wav`;
+
+            document.body.appendChild(link);
+
+            link.click();
+
+            link.remove();
+
+        });
+
+    } catch (error) {
+
+        playButton.disabled = true;
+        downloadButton.disabled = true;
+
+        throw error;
+    }
 }
+
+
 
 document.addEventListener("DOMContentLoaded", () => {
     const savedData = sessionStorage.getItem("endedCallData");
@@ -152,14 +218,15 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             const data = await response.json();
-
-            console.log("Generated Call Summary:", data.summary);
+            const summaryData = typeof data.summary === "string"
+                ? JSON.parse(data.summary)
+                : data.summary;
 
             const summaryList = document.getElementById("callSummary");
 
             summaryList.innerHTML = "";
 
-            data.summary.summary.forEach(point => {
+            summaryData.summary.forEach(point => {
                 const li = document.createElement("li");
                 li.textContent = point;
                 summaryList.appendChild(li);
@@ -169,7 +236,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 ".next-step-content strong"
             );
 
-            nextStepText.textContent = `Next step: ${data.summary.next_step}`;
+            nextStepText.textContent = `Next step: ${summaryData.next_step}`;
 
         } catch (error) {
             console.error("Summary error:", error);
@@ -215,8 +282,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
     document.getElementById("callDuration").textContent =
         `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-    document.getElementById("audioTotalTime").textContent =
-        `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
     // Conversation transcript
     const transcriptContainer =
         document.getElementById("endedTranscript");
@@ -259,7 +324,7 @@ document.addEventListener("DOMContentLoaded", () => {
     async function loadCallPerformance() {
         try {
             const response = await fetch(
-                `https://payment-collection-agent.onrender.com/api/kpi/${callData.callId}`
+                `${BACKEND_URL}/api/kpi/${callData.callId}`
             );
 
             if (!response.ok) {
@@ -328,13 +393,6 @@ document.addEventListener("DOMContentLoaded", () => {
                         `${percentage}%`,
                         "important"
                     );
-
-                    console.log(
-                        segment.selector,
-                        percentage.toFixed(2) + "%",
-                        "Applied:",
-                        bar.style.flex
-                    );
                 });
                 const highestLatency = Math.max(
                     data.stt_avg,
@@ -377,7 +435,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         try {
             const response = await fetch(
-                "https://payment-collection-agent.onrender.com/api/customers"
+                `${BACKEND_URL}/api/customers`
             );
 
             if (!response.ok) {
@@ -435,7 +493,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("nextCustomerBtn").addEventListener("click", async () => {
         try {
             const response = await fetch(
-                "https://payment-collection-agent.onrender.com/api/customers"
+                `${BACKEND_URL}/api/customers`
             );
 
             if (!response.ok) {

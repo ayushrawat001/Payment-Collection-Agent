@@ -326,10 +326,9 @@
     min-height: 36px;
     padding: 7px 12px;
     white-space: nowrap;
+    width: 100%;
 }
-.export-btn {
-        width: 100%;
-    }
+
 .export-btn i {
     font-size: 12px;
     }
