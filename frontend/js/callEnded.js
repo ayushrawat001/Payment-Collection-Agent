@@ -1,7 +1,10 @@
 let callRecordingBlob = null;
 let callRecordingURL = null;
 
-const BACKEND_URL = "https://payment-collection-agent.onrender.com";
+const BACKEND_URL = window.location.hostname === "localhost" ||
+                    window.location.hostname === "127.0.0.1"
+    ? "http://127.0.0.1:8000"
+    : "https://payment-collection-agent.onrender.com";
 
 
 async function loadCallRecording(callId) {

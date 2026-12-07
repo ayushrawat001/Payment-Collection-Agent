@@ -16,7 +16,10 @@ let callRecorder = null;
 let recordedAudioChunks = [];
 let callRecordingBlob = null;
 
-const BACKEND_URL = "https://payment-collection-agent.onrender.com";
+const BACKEND_URL = window.location.hostname === "localhost" ||
+                    window.location.hostname === "127.0.0.1"
+    ? "http://127.0.0.1:8000"
+    : "https://payment-collection-agent.onrender.com";
 
 
 const statusElement = document.getElementById("status");
@@ -247,10 +250,21 @@ async function startRecording() {
         const wsProtocol =BACKEND_URL.startsWith("https:") ? "wss:" : "ws:";
 
         const backendHost = new URL(BACKEND_URL).host;
-
+1
         audioSocket = new WebSocket(
             `${wsProtocol}//${backendHost}/ws/audio?cust_id=${encodeURIComponent(cust_id)}`
         );
+        audioSocket.onopen = () => {
+        console.log("WebSocket connected successfully");
+    };
+
+    audioSocket.onerror = (error) => {
+        console.error("WebSocket connection failed:", error);
+    };
+
+    audioSocket.onclose = (event) => {
+        console.log("WebSocket closed:", event.code, event.reason);
+    };
         audioSocket.binaryType = "arraybuffer";
         
         await new Promise((resolve, reject) => {
@@ -371,10 +385,11 @@ async function startRecording() {
             audioQueue.push(chunk);
             playNextChunk();
         }                
-        
+         audioSocket.onopen = () => {
+            console.log("WebSocket connected!");
+        };
 
         audioSocket.onmessage = async (event) => {
-
             // 1. Handle binary MP3 audio chunks
             if (event.data instanceof ArrayBuffer) {
                 receiveAudioChunk(event.data);
