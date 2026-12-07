@@ -76,19 +76,17 @@ def create_opening_message(customer):
         )
 
 def generate_opening_audio(customer):
-        print("🔥 generate_opening_audio() FUNCTION CALLED!")
+        
         try:
             opening_message = create_opening_message(customer)
-            print("1. Opening message generated:", opening_message)
-            print("2. Calling Sarvam TTS API...")
+            print("Calling Sarvam TTS API...")
             tts_response = client.text_to_speech.convert(
                 model="bulbul:v3",
                 text=opening_message,
                 language_code="hi-IN",
                 speaker="ritu"
             )
-            print("3. Sarvam TTS API successful!")
-            print("4. Audio received successfully.")
+            print("Sarvam TTS API successful!")
 
             return {
                     "answer": opening_message,

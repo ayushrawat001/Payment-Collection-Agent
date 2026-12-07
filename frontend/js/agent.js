@@ -19,7 +19,7 @@ let callRecordingBlob = null;
 const BACKEND_URL = window.location.hostname === "localhost" ||
                     window.location.hostname === "127.0.0.1"
     ? "http://127.0.0.1:8000"
-    : "https://payment-collection-agent.onrender.com";
+    : "https://payment-collection-agent-1.onrender.com";
 
 
 const statusElement = document.getElementById("status");
@@ -250,28 +250,138 @@ async function startRecording() {
         const wsProtocol =BACKEND_URL.startsWith("https:") ? "wss:" : "ws:";
 
         const backendHost = new URL(BACKEND_URL).host;
-1
         audioSocket = new WebSocket(
             `${wsProtocol}//${backendHost}/ws/audio?cust_id=${encodeURIComponent(cust_id)}`
         );
-        audioSocket.onopen = () => {
-        console.log("WebSocket connected successfully");
-    };
-
-    audioSocket.onerror = (error) => {
-        console.error("WebSocket connection failed:", error);
-    };
-
-    audioSocket.onclose = (event) => {
-        console.log("WebSocket closed:", event.code, event.reason);
-    };
         audioSocket.binaryType = "arraybuffer";
+        audioSocket.onmessage = async (event) => {
+
+            // 1. Handle binary MP3 audio chunks
+            if (event.data instanceof ArrayBuffer) {
+                receiveAudioChunk(event.data);
+                return;
+            }
+
+            // 2. Handle JSON messages
+            if (event.data === "chunk_received") {
+                return;
+            }
+
+            const result = JSON.parse(event.data);
+
+            // Call started
+            if (result.type === "call_started") {
+                callId = result.call_id;
+                return;
+            }
+
+            // Customer transcript
+            if (result.type === "customer_transcript") {
+                addMessage("customer", result.transcript);
+                return;
+            }
+
+            // Customer interrupts the agent
+            if (result.type === "speech_started") {
+                resetStreamPlayback();
+                player.pause();
+                player.currentTime = 0;
+                return;
+            }
+
+            // 3. Streaming response completed
+            if (result.type === "agent_audio_end") {
+                streamEnded = true;
+                playNextChunk();
+                return;
+            }
+
+            // Streaming error
+            if (result.type === "agent_audio_error") {
+                console.error("TTS streaming failed.");
+                return;
+            }
+
+            // 4. Normal LLM response
+            if (result.type === "agent_response") {
+
+                if (result.transcript) {
+                    addMessage("customer", result.transcript);
+                }
+
+                addMessage("agent", result.answer);
+
+                // Prepare a fresh MediaSource for this response
+                startStreamPlayback();
+                return;
+            }
+
+            // 5. Opening greeting and identity confirmation
+            if (result.type === "agent_message") {
+
+                if (!result.answer || !result.audio_base64) {
+                    return;
+                }
+
+                addMessage("agent", result.answer);
+
+                const binary = atob(result.audio_base64);
+
+                const bytes = Uint8Array.from(
+                    binary,
+                    character => character.charCodeAt(0)
+                );
+
+                const responseBlob = new Blob([bytes], {
+                    type: result.audio_mime_type
+                });
+
+                player.src = URL.createObjectURL(responseBlob);
+
+                try {
+                    await player.play();
+                } catch (error) {
+                    if (error.name !== "AbortError") {
+                        console.error("Agent audio playback error:", error);
+                    }
+                }
+                return;
+            }
+        };
         
         await new Promise((resolve, reject) => {
-            audioSocket.onopen = resolve;
-            audioSocket.onerror = () => {
+
+            if (audioSocket.readyState === WebSocket.OPEN) {
+                resolve();
+                return;
+            }
+
+            const handleOpen = () => {
+                cleanup();
+                resolve();
+            };
+
+            const handleError = () => {
+                cleanup();
                 reject(new Error("WebSocket connection failed."));
             };
+
+            const handleClose = (event) => {
+                cleanup();
+                reject(new Error(
+                    `WebSocket closed: ${event.code} ${event.reason}`
+                ));
+            };
+
+            const cleanup = () => {
+                audioSocket.removeEventListener("open", handleOpen);
+                audioSocket.removeEventListener("error", handleError);
+                audioSocket.removeEventListener("close", handleClose);
+            };
+
+            audioSocket.addEventListener("open", handleOpen);
+            audioSocket.addEventListener("error", handleError);
+            audioSocket.addEventListener("close", handleClose);
         });
 
         processorNode = new AudioWorkletNode(
@@ -385,103 +495,9 @@ async function startRecording() {
             audioQueue.push(chunk);
             playNextChunk();
         }                
-         audioSocket.onopen = () => {
-            console.log("WebSocket connected!");
-        };
+        
 
-        audioSocket.onmessage = async (event) => {
-            // 1. Handle binary MP3 audio chunks
-            if (event.data instanceof ArrayBuffer) {
-                receiveAudioChunk(event.data);
-                return;
-            }
-
-            // 2. Handle JSON messages
-            if (event.data === "chunk_received") {
-                return;
-            }
-
-            const result = JSON.parse(event.data);
-
-            // Call started
-            if (result.type === "call_started") {
-                callId = result.call_id;
-                return;
-            }
-
-            // Customer transcript
-            if (result.type === "customer_transcript") {
-                addMessage("customer", result.transcript);
-                return;
-            }
-
-            // Customer interrupts the agent
-            if (result.type === "speech_started") {
-                resetStreamPlayback();
-                player.pause();
-                player.currentTime = 0;
-                return;
-            }
-
-            // 3. Streaming response completed
-            if (result.type === "agent_audio_end") {
-                streamEnded = true;
-                playNextChunk();
-                return;
-            }
-
-            // Streaming error
-            if (result.type === "agent_audio_error") {
-                console.error("TTS streaming failed.");
-                return;
-            }
-
-            // 4. Normal LLM response
-            if (result.type === "agent_response") {
-
-                if (result.transcript) {
-                    addMessage("customer", result.transcript);
-                }
-
-                addMessage("agent", result.answer);
-
-                // Prepare a fresh MediaSource for this response
-                startStreamPlayback();
-                return;
-            }
-
-            // 5. Opening greeting and identity confirmation
-            if (result.type === "agent_message") {
-
-                if (!result.answer || !result.audio_base64) {
-                    return;
-                }
-
-                addMessage("agent", result.answer);
-
-                const binary = atob(result.audio_base64);
-
-                const bytes = Uint8Array.from(
-                    binary,
-                    character => character.charCodeAt(0)
-                );
-
-                const responseBlob = new Blob([bytes], {
-                    type: result.audio_mime_type
-                });
-
-                player.src = URL.createObjectURL(responseBlob);
-
-                try {
-                    await player.play();
-                } catch (error) {
-                    if (error.name !== "AbortError") {
-                        console.error("Agent audio playback error:", error);
-                    }
-                }
-                return;
-            }
-        };
+        
 
 
         // Update call button visibility
