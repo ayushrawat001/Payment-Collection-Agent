@@ -76,20 +76,32 @@ def create_opening_message(customer):
         )
 
 def generate_opening_audio(customer):
-        opening_message = create_opening_message(customer)
+        print("🔥 generate_opening_audio() FUNCTION CALLED!")
+        try:
+            opening_message = create_opening_message(customer)
+            print("1. Opening message generated:", opening_message)
+            print("2. Calling Sarvam TTS API...")
+            tts_response = client.text_to_speech.convert(
+                model="bulbul:v3",
+                text=opening_message,
+                language_code="hi-IN",
+                speaker="ritu"
+            )
+            print("3. Sarvam TTS API successful!")
+            print("4. Audio received successfully.")
 
-        tts_response = client.text_to_speech.convert(
-            model="bulbul:v3",
-            text=opening_message,
-            language_code="hi-IN",
-            speaker="ritu"
-        )
+            return {
+                    "answer": opening_message,
+                    "audio_base64": tts_response.audios[0],
+                    "audio_mime_type": "audio/wav"
+                }
+        except Exception as e:
+            print("\n========== SARVAM TTS ERROR ==========")
+            print("Error Type:", type(e).__name__)
+            print("Error Message:", str(e))
+            print("=====================================")
 
-        return {
-                "answer": opening_message,
-                "audio_base64": tts_response.audios[0],
-                "audio_mime_type": "audio/wav"
-            }
+            raise
 
 def generate_speech_response(text):
     response = client.text_to_speech.convert(

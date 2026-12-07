@@ -673,6 +673,14 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
                 continue
             async with send_lock:
                 await websocket.send_text("chunk_received")
+    except Exception as e:
+        import traceback
+
+        print("\n========== WEBSOCKET ERROR ==========")
+        print("Error Type:", type(e).__name__)
+        print("Error Message:", repr(e))
+        traceback.print_exc()
+        print("=====================================")
 
     finally:
         if active_tts_stop is not None:
