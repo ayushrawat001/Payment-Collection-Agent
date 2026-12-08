@@ -857,7 +857,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 });
 
-
+    document.getElementById("logoutBtn")?.addEventListener("click", () => {
+        window.logoutAdmin();
+    });
 
     // SCRIPT QUESTION COPY FUNCTIONALITY
 

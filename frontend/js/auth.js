@@ -42,5 +42,27 @@
             return false;
         }
     };
+    
+    window.logoutAdmin = async function () {
+        try {
+            const response = await fetch(
+                `${BACKEND_URL}/api/logout`,
+                {
+                    method: "POST",
+                    credentials: "include"
+                }
+            );
+
+            if (!response.ok) {
+                throw new Error("Logout failed");
+            }
+
+            window.location.href = "login.html";
+
+        } catch (error) {
+            console.error("Logout error:", error);
+            alert("Unable to logout. Please try again.");
+        }
+    };
 
 })();

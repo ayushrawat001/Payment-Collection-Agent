@@ -613,4 +613,8 @@ document.addEventListener("DOMContentLoaded", async () => {
             URL.revokeObjectURL(url);
         });
 
+    document.getElementById("logoutBtn")?.addEventListener("click", () => {
+        window.logoutAdmin();
+    });
+
 });

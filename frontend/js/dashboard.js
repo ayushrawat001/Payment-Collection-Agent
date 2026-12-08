@@ -1,7 +1,7 @@
 // ========================================
 // API CONFIGURATION
 // ========================================
-const API_BASE_URL =
+const BACKEND_URL =
     window.location.hostname === "localhost" ||
     window.location.hostname === "127.0.0.1"
         ? "http://127.0.0.1:8000"
@@ -30,7 +30,7 @@ const currencyFormatter = new Intl.NumberFormat("en-IN", {
 async function checkAuthentication() {
     try {
         const response = await fetch(
-            `${API_BASE_URL}/api/check-auth`,
+            `${BACKEND_URL}/api/check-auth`,
             {
                 method: "GET",
                 credentials: "include"
@@ -60,7 +60,7 @@ async function fetchCustomers() {
     try {
 
         const response = await fetch(
-            `${API_BASE_URL}/api/customers`,
+            `${BACKEND_URL}/api/customers`,
             {
                 credentials: "include"
             }
@@ -995,32 +995,10 @@ async function loadDashboard() {
 }
 
 
-async function logoutAdmin() {
 
-    try {
-
-        const response = await fetch(
-            `${API_BASE_URL}/api/logout`,
-            {
-                method: "POST",
-                credentials: "include"
-            }
-        );
-
-        if (response.ok) {
-            window.location.href = "index.html";
-        } else {
-            console.error("Logout failed.");
-        }
-
-    } catch (error) {
-
-        console.error("Logout error:", error);
-    }
-}
-
-document.getElementById("logoutBtn")
-    .addEventListener("click", logoutAdmin);
+document.getElementById("logoutBtn")?.addEventListener("click", () => {
+    window.logoutAdmin();
+});
 // ========================================
 // INITIALIZE DASHBOARD
 // ========================================
