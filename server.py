@@ -8,12 +8,15 @@ import time
 import threading
 import subprocess
 import tempfile
+import os
+import bcrypt
 from imageio_ffmpeg import get_ffmpeg_exe
 from pathlib import Path
-from fastapi import FastAPI, UploadFile, File, HTTPException,Form, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, UploadFile, File, HTTPException,Form, WebSocket, WebSocketDisconnect, Request, Depends
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
+from starlette.middleware.sessions import SessionMiddleware
 from voice_agent import (
     process_audio,
     generate_opening_audio,
@@ -28,20 +31,41 @@ from silero_vad import load_silero_vad
 from scipy.io import wavfile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from dotenv import load_dotenv
 
 
+load_dotenv()
 FFMPEG_PATH = get_ffmpeg_exe()
 model = load_silero_vad()
 VAD_CHUNK_SIZE = 512
 model.reset_states()
 
 app = FastAPI()
+
+FRONTEND_ORIGINS = [
+    "http://127.0.0.1:5500",
+    "http://localhost:5500",
+    "https://payment-collection-agent.vercel.app/",
+    "https://payment-collection-agent.onrender.com/",
+    "https://payment-collection-agent-1.onrender.com"
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
+    allow_origins=FRONTEND_ORIGINS,
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+)
+
+IS_PRODUCTION = os.getenv("ENVIRONMENT") == "production"
+
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=os.environ["SESSION_SECRET"],
+    session_cookie="admin_session",
+    max_age=60 * 60 * 8,
+    same_site="none" if IS_PRODUCTION else "lax",
+    https_only=IS_PRODUCTION
 )
 
 
@@ -50,6 +74,99 @@ RECORDINGS_DIR = Path(tempfile.gettempdir()) / "payment_call_recordings"
 
 
 call_kpis= {}
+
+def require_admin(request: Request):
+
+    if not request.session.get("authenticated"):
+        raise HTTPException(
+            status_code=401,
+            detail="Please login first."
+        )
+
+    return True
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+@app.post("/api/login")
+async def admin_login(
+    payload: LoginRequest,
+    request: Request
+):
+    # Clear any previous authenticated session
+    request.session.clear()
+
+    # Read admin credentials from environment variables
+    admin_username = os.getenv("ADMIN_USERNAME")
+    admin_password_hash = os.getenv("ADMIN_PASSWORD_HASH")
+
+    # Check whether environment variables are configured
+    if not admin_username or not admin_password_hash:
+        raise HTTPException(
+            status_code=500,
+            detail="Admin credentials are not configured."
+        )
+
+    # Verify username
+    if payload.username != admin_username:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid email or password."
+        )
+
+    # Verify password using bcrypt
+    try:
+        password_correct = bcrypt.checkpw(
+            payload.password.encode("utf-8"),
+            admin_password_hash.encode("utf-8")
+        )
+    except ValueError:
+        raise HTTPException(
+            status_code=500,
+            detail="Invalid password hash configuration."
+        )
+
+    if not password_correct:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid email or password."
+        )
+
+    # Create authenticated session
+    request.session["authenticated"] = True
+    request.session["admin"] = admin_username
+
+    return {
+        "success": True,
+        "message": "Login successful"
+    }
+
+@app.get("/api/check-auth")
+async def check_auth(request: Request):
+
+    if not request.session.get("authenticated"):
+        raise HTTPException(
+            status_code=401,
+            detail="Not authenticated"
+        )
+
+    return {
+        "authenticated": True,
+        "message": "Admin is authenticated"
+    }
+
+
+@app.post("/api/logout")
+async def admin_logout(request: Request):
+
+    request.session.clear()
+
+    return {
+        "success": True,
+        "message": "Logged out successfully"
+    }
 
 async def stream_tts_background(websocket, answer, call_id, send_lock, stop_event):
 
@@ -101,7 +218,7 @@ async def stream_tts_background(websocket, answer, call_id, send_lock, stop_even
                 pass
 
 
-@app.get("/api/customers/{cust_id}")
+@app.get("/api/customers/{cust_id}", dependencies=[Depends(require_admin)])
 def get_customer(cust_id:str):
     with open(CUSTOMER_FILE, "r", encoding="utf-8") as file:
         data = json.load(file)
@@ -115,7 +232,7 @@ def get_customer(cust_id:str):
         detail="Customer Not Found"
     )
 
-@app.get("/api/customers")
+@app.get("/api/customers", dependencies=[Depends(require_admin)])
 def get_all_customers():
     try:
         with open(CUSTOMER_FILE,"r", encoding="utf-8") as file:
@@ -143,7 +260,7 @@ def get_all_customers():
             detail="Customer data file contains invalid JSON."
         )  
 
-@app.post("/api/voice")
+@app.post("/api/voice", dependencies=[Depends(require_admin)])
 async def voice_endpoint(
     audio: UploadFile = File(...),
     cust_id: str = Form(...)
@@ -190,7 +307,7 @@ async def voice_endpoint(
             detail="Voice processing failed."
         )
 
-@app.get("/api/kpi/{call_id}")
+@app.get("/api/kpi/{call_id}", dependencies=[Depends(require_admin)])
 def get_kpi(call_id:str):
     kpis = call_kpis.get(call_id)
 
@@ -215,7 +332,6 @@ def get_kpi(call_id:str):
     }
 
 
-
 class TranslationRequest(BaseModel):
     messages: list[str]
 
@@ -225,7 +341,7 @@ class SummaryRequest(BaseModel):
     messages: list[dict]
 
 
-@app.post("/api/generate-summary")
+@app.post("/api/generate-summary", dependencies=[Depends(require_admin)])
 async def generate_summary_endpoint(payload: SummaryRequest):
 
     try:
@@ -247,7 +363,7 @@ async def generate_summary_endpoint(payload: SummaryRequest):
             detail="Failed to generate call summary."
         )
 
-@app.post("/api/translate")
+@app.post("/api/translate", dependencies=[Depends(require_admin)])
 async def translate_endpoint(payload: TranslationRequest):
 
     try:
@@ -320,7 +436,7 @@ def convert_webm_to_wav(recording_bytes, call_id):
         raise
 
 
-@app.post("/api/recordings/{call_id}")
+@app.post("/api/recordings/{call_id}", dependencies=[Depends(require_admin)])
 async def upload_call_recording(
     call_id: str,
     cust_id: str = Form(...),
@@ -380,7 +496,7 @@ def delete_recording_file(file_path: Path):
         print("Recording cleanup failed:", repr(error))
 
 
-@app.get("/api/recordings/{call_id}")
+@app.get("/api/recordings/{call_id}", dependencies=[Depends(require_admin)])
 async def get_call_recording(call_id: str):
 
     try:
@@ -430,6 +546,12 @@ async def get_call_recording(call_id: str):
 
 @app.websocket("/ws/audio")
 async def audio_websocket(websocket: WebSocket, cust_id:str):
+    if not websocket.session.get("authenticated"):
+        await websocket.close(
+            code = 1008,
+            reason = "Authentication required"
+        )
+        return 
     await websocket.accept()
     send_lock = asyncio.Lock()
     active_tts_stop = None

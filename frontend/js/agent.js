@@ -22,13 +22,14 @@ const BACKEND_URL = window.location.hostname === "localhost" ||
     : "https://payment-collection-agent-1.onrender.com";
 
 
-const statusElement = document.getElementById("status");
-const startBtn = document.getElementById("startBtn");
-const stopBtn = document.getElementById("stopBtn");
-const player = document.getElementById("player");
-const transcript = document.getElementById("transcript");
-const showEnglishBtn = document.getElementById("showEnglishBtn");
-const muteBtn = document.getElementById("muteBtn");
+let statusElement;
+let startBtn;
+let stopBtn;
+let player;
+let transcript;
+let showEnglishBtn;
+let muteBtn;
+
 let isMuted = false;
 
 // Get customer ID from the URL
@@ -57,7 +58,10 @@ async function loadCustomer() {
         }
 
         const response = await fetch(
-            `${BACKEND_URL}/api/customers/${encodeURIComponent(cust_id)}`
+            `${BACKEND_URL}/api/customers/${encodeURIComponent(cust_id)}`,
+            {
+                credentials : "include"
+            }
         );
 
         const customer = await response.json();
@@ -641,6 +645,7 @@ async function uploadCallRecording() {
         `${BACKEND_URL}/api/recordings/${encodeURIComponent(callId)}`,
         {
             method: "POST",
+            credentials: "include",
             body: formData
         }
     );
@@ -717,25 +722,53 @@ function goBack() {
 }
 
 // MUTE / UNMUTE
-muteBtn.addEventListener("click", () => {
-    if (!stream) return;
-
-    const audioTrack = stream.getAudioTracks()[0];
-
-    if (!audioTrack) return;
-
-    isMuted = !isMuted;
-    audioTrack.enabled = !isMuted;
-
-    muteBtn.innerHTML = isMuted
-        ? '<i class="fa-solid fa-microphone-slash"></i> Unmute'
-        : '<i class="fa-solid fa-microphone"></i> Mute';
-
-    muteBtn.classList.toggle("muted", isMuted);
-});
 
 
-showEnglishBtn.addEventListener("click", async () => {
+
+
+
+document.addEventListener("DOMContentLoaded", async () => {
+
+    // STEP 1: Check authentication
+    const isAuthenticated = await window.checkAdminAuth();
+
+    // STEP 2: Stop if authentication fails
+    if (!isAuthenticated) {
+        return;
+    }
+
+    // STEP 3: Initialize DOM elements
+    statusElement = document.getElementById("status");
+    startBtn = document.getElementById("startBtn");
+    stopBtn = document.getElementById("stopBtn");
+    player = document.getElementById("player");
+    transcript = document.getElementById("transcript");
+    showEnglishBtn = document.getElementById("showEnglishBtn");
+    muteBtn = document.getElementById("muteBtn");
+
+    isMuted = false;
+
+    // STEP 4: Register your existing event listeners here
+
+    // Mute/unmute event listener
+    muteBtn.addEventListener("click", () => {
+        if (!stream) return;
+
+        const audioTrack = stream.getAudioTracks()[0];
+
+        if (!audioTrack) return;
+
+        isMuted = !isMuted;
+        audioTrack.enabled = !isMuted;
+
+        muteBtn.innerHTML = isMuted
+            ? '<i class="fa-solid fa-microphone-slash"></i> Unmute'
+            : '<i class="fa-solid fa-microphone"></i> Mute';
+
+        muteBtn.classList.toggle("muted", isMuted);
+    });
+    
+    showEnglishBtn.addEventListener("click", async () => {
 
     const isShowing = showEnglishBtn.dataset.showing === "true";
 
@@ -777,6 +810,7 @@ showEnglishBtn.addEventListener("click", async () => {
                 `${BACKEND_URL}/api/translate`,
                 {
                     method: "POST",
+                    credentials:"include",
                     headers: {
                         "Content-Type": "application/json"
                     },
@@ -825,39 +859,41 @@ showEnglishBtn.addEventListener("click", async () => {
 
 
 
-// SCRIPT QUESTION COPY FUNCTIONALITY
+    // SCRIPT QUESTION COPY FUNCTIONALITY
 
-const scriptQuestions = document.querySelectorAll(".script-question");
+    const scriptQuestions = document.querySelectorAll(".script-question");
 
-scriptQuestions.forEach(button => {
+    scriptQuestions.forEach(button => {
 
-    button.addEventListener("click", async () => {
+        button.addEventListener("click", async () => {
 
-        const hindiQuestion = button.querySelector(
-            ".question-content strong"
-        ).textContent.trim();
+            const hindiQuestion = button.querySelector(
+                ".question-content strong"
+            ).textContent.trim();
 
-        const copyIcon = button.querySelector(".copy-icon i");
+            const copyIcon = button.querySelector(".copy-icon i");
 
-        try {
-            await navigator.clipboard.writeText(hindiQuestion);
+            try {
+                await navigator.clipboard.writeText(hindiQuestion);
 
-            // Mark question as copied / used
-            button.classList.add("copied");
+                // Mark question as copied / used
+                button.classList.add("copied");
 
-            // Change copy icon to tick
-            copyIcon.classList.remove("fa-copy");
-            copyIcon.classList.add("fa-check");
+                // Change copy icon to tick
+                copyIcon.classList.remove("fa-copy");
+                copyIcon.classList.add("fa-check");
 
-        } catch (error) {
-            console.error("Unable to copy question:", error);
-        }
+            } catch (error) {
+                console.error("Unable to copy question:", error);
+            }
+
+        });
 
     });
 
-});
+    // STEP 5: Load customer details
+    loadCustomer();
 
-// Load customer when the page opens
-loadCustomer();
+});
 
 

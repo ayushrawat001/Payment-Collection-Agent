@@ -28,6 +28,29 @@ const currencyFormatter = new Intl.NumberFormat("en-IN", {
     maximumFractionDigits: 0
 });
 
+async function checkAuthentication() {
+    try {
+        const response = await fetch(
+            `${API_BASE_URL}/api/check-auth`,
+            {
+                method: "GET",
+                credentials: "include"
+            }
+        );
+
+        if (!response.ok) {
+            window.location.href = "login.html";
+            return false;
+        }
+
+        return true;
+
+    } catch (error) {
+        console.error("Authentication check failed:", error);
+        window.location.href = "login.html";
+        return false;
+    }
+}
 
 // ========================================
 // FETCH ALL CUSTOMERS
@@ -38,7 +61,10 @@ async function fetchCustomers() {
     try {
 
         const response = await fetch(
-            `${API_BASE_URL}/api/customers`
+            `${API_BASE_URL}/api/customers`,
+            {
+                credentials: "include"
+            }
         );
 
         if (!response.ok) {
@@ -881,9 +907,15 @@ function renderOverdueByProduct(customers) {
 // ========================================
 // LOAD DASHBOARD
 // ========================================
-
-
 async function loadDashboard() {
+
+    // Check admin authentication
+
+    const isAuthenticated = await checkAuthentication();
+
+    if (!isAuthenticated) {
+        return;
+    }
 
     const statusElement =
         document.getElementById("dashboardLoadStatus");
@@ -964,7 +996,32 @@ async function loadDashboard() {
 }
 
 
+async function logoutAdmin() {
 
+    try {
+
+        const response = await fetch(
+            `${API_BASE_URL}/api/logout`,
+            {
+                method: "POST",
+                credentials: "include"
+            }
+        );
+
+        if (response.ok) {
+            window.location.href = "index.html";
+        } else {
+            console.error("Logout failed.");
+        }
+
+    } catch (error) {
+
+        console.error("Logout error:", error);
+    }
+}
+
+document.getElementById("logoutBtn")
+    .addEventListener("click", logoutAdmin);
 // ========================================
 // INITIALIZE DASHBOARD
 // ========================================

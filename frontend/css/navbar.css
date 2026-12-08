@@ -124,6 +124,18 @@
     font-weight: 700;
 }
 
+.logout-btn{
+    padding: 9px 12px;
+    border-radius: 7px;
+    background-color: var(--color-ink);
+    color: white;
+}
+
+.logout-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: white;
+}
+
 /* RESPONSIVE NAVBAR */
 
 @media (max-width: 768px) {

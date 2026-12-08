@@ -1,0 +1,53 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Login | Payment Agent</title>
+    <link rel="stylesheet" href="/css/variable.css">
+    <link rel="stylesheet" href="/css/login.css">
+</head>
+<body>
+
+    <div class="login-container">
+        <div class="login-card">
+
+            <h1>Admin Login</h1>
+            <p>Sign in to access your agent dashboard</p>
+
+            <form id="loginForm">
+
+                <div class="form-group">
+                    <label>Username</label>
+                    <input
+                        type="email"
+                        id="username"
+                        placeholder="Enter username"
+                        required
+                    >
+                </div>
+
+                <div class="form-group">
+                    <label>Password</label>
+                    <input
+                        type="password"
+                        id="password"
+                        placeholder="Enter password"
+                        required
+                    >
+                </div>
+
+                <p id="errorMessage"></p>
+
+                <button type="submit" id="loginBtn">
+                    Login
+                </button>
+
+            </form>
+
+        </div>
+    </div>
+    <script src="/js/login.js" defer></script>
+</body>
+</html>

@@ -42,6 +42,7 @@ async function loadCallRecording(callId) {
             `${BACKEND_URL}/api/recordings/${encodeURIComponent(callId)}`,
             {
                 method: "GET",
+                credentials: "include",
                 cache: "no-store"
             }
         );
@@ -189,7 +190,16 @@ async function loadCallRecording(callId) {
 
 
 
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
+
+    // STEP 1: Check authentication
+    const isAuthenticated = await window.checkAdminAuth();
+
+    // STEP 2: Stop if authentication fails
+    if (!isAuthenticated) {
+        return;
+    }
+
     const savedData = sessionStorage.getItem("endedCallData");
 
     if (!savedData) {
@@ -206,6 +216,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 `${BACKEND_URL}/api/generate-summary`,
                 {
                     method: "POST",
+                    credentials: "include",
                     headers: {
                         "Content-Type": "application/json"
                     },
@@ -327,7 +338,10 @@ document.addEventListener("DOMContentLoaded", () => {
     async function loadCallPerformance() {
         try {
             const response = await fetch(
-                `${BACKEND_URL}/api/kpi/${callData.callId}`
+                `${BACKEND_URL}/api/kpi/${callData.callId}`,
+                {
+                    credentials: "include",
+                }
             );
 
             if (!response.ok) {
@@ -438,7 +452,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
         try {
             const response = await fetch(
-                `${BACKEND_URL}/api/customers`
+                `${BACKEND_URL}/api/customers`,
+                {
+                    credentials: "include",
+                }
             );
 
             if (!response.ok) {
@@ -496,7 +513,10 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("nextCustomerBtn").addEventListener("click", async () => {
         try {
             const response = await fetch(
-                `${BACKEND_URL}/api/customers`
+                `${BACKEND_URL}/api/customers`,
+                {
+                    credentials: "include",
+                }
             );
 
             if (!response.ok) {
