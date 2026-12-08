@@ -45,8 +45,8 @@ app = FastAPI()
 FRONTEND_ORIGINS = [
     "http://127.0.0.1:5500",
     "http://localhost:5500",
-    "https://payment-collection-agent.vercel.app/",
-    "https://payment-collection-agent.onrender.com/",
+    "https://payment-collection-agent.vercel.app",
+    "https://payment-collection-agent.onrender.com",
     "https://payment-collection-agent-1.onrender.com"
 ]
 app.add_middleware(
