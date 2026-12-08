@@ -1,11 +1,11 @@
 (() => {
 
     // STEP 1: Determine backend URL
-    const BACKEND_URL =
-        window.location.hostname === "localhost" ||
-        window.location.hostname === "127.0.0.1"
-            ? "http://127.0.0.1:8000"
-            : "https://payment-collection-agent-1.onrender.com";
+   const BACKEND_URL =
+    window.location.hostname === "localhost" ||
+    window.location.hostname === "127.0.0.1"
+        ? "http://127.0.0.1:8000"
+        : "https://payment-collection-agent-1.onrender.com";
 
 
     // STEP 2: Create a reusable authentication function
