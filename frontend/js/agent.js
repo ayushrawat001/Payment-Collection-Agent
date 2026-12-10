@@ -293,6 +293,22 @@ async function startRecording() {
                 return;
             }
 
+            if (result.type === "agent_stream_start") {
+                startStreamPlayback();
+                return;
+            }
+
+            // Opening greeting streaming started
+            if (result.type === "agent_message_start") {
+
+                if (result.answer) {
+                    addMessage("agent", result.answer);
+                }
+
+                startStreamPlayback();
+                return;
+            }
+
             // 3. Streaming response completed
             if (result.type === "agent_audio_end") {
                 streamEnded = true;
@@ -314,41 +330,6 @@ async function startRecording() {
                 }
 
                 addMessage("agent", result.answer);
-
-                // Prepare a fresh MediaSource for this response
-                startStreamPlayback();
-                return;
-            }
-
-            // 5. Opening greeting and identity confirmation
-            if (result.type === "agent_message") {
-
-                if (!result.answer || !result.audio_base64) {
-                    return;
-                }
-
-                addMessage("agent", result.answer);
-
-                const binary = atob(result.audio_base64);
-
-                const bytes = Uint8Array.from(
-                    binary,
-                    character => character.charCodeAt(0)
-                );
-
-                const responseBlob = new Blob([bytes], {
-                    type: result.audio_mime_type
-                });
-
-                player.src = URL.createObjectURL(responseBlob);
-
-                try {
-                    await player.play();
-                } catch (error) {
-                    if (error.name !== "AbortError") {
-                        console.error("Agent audio playback error:", error);
-                    }
-                }
                 return;
             }
         };
@@ -430,6 +411,10 @@ async function startRecording() {
             mediaSource = null;
 
             player.pause();
+            if (currentObjectUrl) {
+                URL.revokeObjectURL(currentObjectUrl);
+                currentObjectUrl = null;
+            }
             player.removeAttribute("src");
             player.load();
 
@@ -441,6 +426,8 @@ async function startRecording() {
 
         function startStreamPlayback() {
             resetStreamPlayback();
+
+            streamEnded = false;
 
             const generation = streamGeneration;
 

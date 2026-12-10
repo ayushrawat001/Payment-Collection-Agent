@@ -349,39 +349,68 @@ document.addEventListener("DOMContentLoaded", async () => {
             }
 
             const data = await response.json();
+            console.log("KPI API Response:", data);
 
-            // Display individual latency values
-            document.getElementById("sttLatency").textContent =
-                data.stt_avg !== null
-                    ? `${data.stt_avg.toFixed(2)} s`
+            // STT KPIs
+            document.getElementById("sttFirstPartial").textContent =
+                data.stt.first_partial_avg !== null
+                    ? `${data.stt.first_partial_avg.toFixed(2)} s`
                     : "N/A";
 
-            document.getElementById("llmLatency").textContent =
-                data.llm_avg !== null
-                    ? `${data.llm_avg.toFixed(2)} s`
+            document.getElementById("sttFinalization").textContent =
+                data.stt.finalization_avg !== null
+                    ? `${data.stt.finalization_avg.toFixed(2)} s`
                     : "N/A";
 
-            document.getElementById("ttsLatency").textContent =
-                data.tts_avg !== null
-                    ? `${data.tts_avg.toFixed(2)} s`
+            document.getElementById("sttTotal").textContent =
+                data.stt.total_avg !== null
+                    ? `${data.stt.total_avg.toFixed(2)} s`
+                    : "N/A";
+
+            // LLM KPIs
+            document.getElementById("llmTTFT").textContent =
+                data.llm.ttft_avg !== null
+                    ? `${data.llm.ttft_avg.toFixed(2)} s`
+                    : "N/A";
+
+            document.getElementById("llmTotal").textContent =
+                data.llm.total_avg !== null
+                    ? `${data.llm.total_avg.toFixed(2)} s`
+                    : "N/A";
+
+            // TTS KPIs
+            document.getElementById("ttsFirstAudio").textContent =
+                data.tts.first_audio_avg !== null
+                    ? `${data.tts.first_audio_avg.toFixed(2)} s`
+                    : "N/A";
+
+            document.getElementById("ttsGeneration").textContent =
+                data.tts.generation_avg !== null
+                    ? `${data.tts.generation_avg.toFixed(2)} s`
                     : "N/A";
 
             // Average total response time
+            console.log("STT:", data.stt.total_avg);
+            console.log("LLM:", data.llm.total_avg);
+            console.log("TTS:", data.tts.generation_avg);
             if (
-                data.stt_avg !== null &&
-                data.llm_avg !== null &&
-                data.tts_avg !== null
+                data.stt.total_avg !== null &&
+                data.llm.total_avg !== null &&
+                data.tts.generation_avg !== null
             ) {
-                const total =
-                    data.stt_avg + data.llm_avg + data.tts_avg;
+                const stt = data.stt.total_avg;
+                const llm = data.llm.total_avg;
+                const tts = data.tts.generation_avg;
+
+                const total = stt + llm + tts;
 
                 document.getElementById("averageResponseTime").innerHTML =
                     `${total.toFixed(2)}<small>s</small>`;
                 // Dynamically distribute the colored segments
                 const latencySegments = [
-                    { selector: ".latency-stt", value : data.stt_avg },
-                    { selector: ".latency-llm", value: data.llm_avg },
-                    { selector: ".latency-tts", value: data.tts_avg }
+                    { selector: ".latency-stt", value: stt },
+                    { selector: ".latency-llm", value: llm },
+                    { selector: ".latency-tts", value: tts }
                 ];
 
                 latencySegments.forEach(segment => {
@@ -400,30 +429,20 @@ document.addEventListener("DOMContentLoaded", async () => {
                     }
 
                     bar.style.setProperty(
-                        "flex",
-                        `0 0 ${percentage}%`,
-                        "important"
-                    );
-
-                    bar.style.setProperty(
-                        "width",
+                        "flex-basis",
                         `${percentage}%`,
                         "important"
                     );
                 });
-                const highestLatency = Math.max(
-                    data.stt_avg,
-                    data.llm_avg,
-                    data.tts_avg
-                );
+                const highestLatency = Math.max(stt, llm, tts);
 
                 const performanceNote = document.getElementById("performanceNote");
 
-                if (highestLatency === data.stt_avg) {
+                if (highestLatency === stt) {
                     performanceNote.textContent =
                         "Speech recognition took longer than the other stages. Background noise or unclear speech may have affected transcription time.";
                 }
-                else if (highestLatency === data.llm_avg) {
+                else if (highestLatency === llm) {
                     performanceNote.textContent =
                         "Response generation took longer than the other stages. The language model needed additional time to process the conversation and generate a reply.";
                 }

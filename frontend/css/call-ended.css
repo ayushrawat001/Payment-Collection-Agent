@@ -733,49 +733,20 @@
 
 /* LATENCY BAR */
 
-.latency-bar {
-    display: flex;
-    width: 100%;
-    height: 8px;
-    overflow: hidden;
-    border-radius: 20px;
-    margin: 13px 0 18px;
-    background: var(--color-page);
-}
-
-.latency-bar span {
-    display: block;
-    height: 100%;
-    flex-grow: 0;
-    flex-shrink: 0;
-    min-width: 0;
-    transition: flex-basis 0.4s ease;
-}
-
-.latency-stt {
-    background: #2879D0;
-}
-
-.latency-llm {
-    background: #E66A35;
-}
-
-.latency-tts {
-    background: #16A77A;
-}
 
 /* LATENCY DETAILS */
 
 .latency-details {
     display: flex;
     flex-direction: column;
-    gap: 15px;
+    gap: 14px;
 }
 
 .latency-item {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
+    display: grid;
+    grid-template-columns: 7px minmax(0, 1fr);
+    column-gap: 8px;
+    row-gap: 7px;
     min-width: 0;
 }
 
@@ -803,7 +774,6 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    flex: 1;
     min-width: 0;
 }
 
@@ -820,13 +790,36 @@
     line-height: 1.4;
 }
 
-.latency-value {
-    font-family: var(--font-body);
+/* INDIVIDUAL KPI VALUES */
+
+.latency-metrics {
+    grid-column: 2;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    min-width: 0;
+}
+
+.latency-metrics > div {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.latency-metrics small {
     font-size: 10px;
+    color: var(--color-muted);
+    white-space: nowrap;
+}
+
+.latency-metrics span {
+    font-family: var(--font-body);
+    font-size: 12px;
     font-weight: 600;
     color: var(--color-text);
-    white-space: nowrap;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
 /* PERFORMANCE NOTE */
@@ -836,6 +829,39 @@
     font-size: 10px;
     line-height: 1.6;
     color: var(--color-secondary);
+}
+
+
+/* Fix: Call performance latency bar */
+.latency-bar {
+    display: flex !important;
+    width: 100%;
+    height: 8px !important;
+    min-height: 8px;
+    overflow: hidden;
+    border-radius: 20px;
+    margin: 13px 0 18px;
+    background: var(--color-page) !important;
+}
+
+.latency-bar span {
+    display: block;
+    height: 100% !important;
+    flex-grow: 0;
+    flex-shrink: 0;
+    min-width: 0;
+}
+
+.latency-bar .latency-stt {
+    background-color: #2879D0 !important;
+}
+
+.latency-bar .latency-llm {
+    background-color: #E66A35 !important;
+}
+
+.latency-bar .latency-tts {
+    background-color: #16A77A !important;
 }
 
 /* BACK TO TEST SCRIPTS */

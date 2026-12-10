@@ -387,7 +387,6 @@
 
             <!-- SPEECH TO TEXT -->
             <div class="latency-item">
-
                 <span class="latency-dot stt-dot"></span>
 
                 <div class="latency-info">
@@ -395,13 +394,24 @@
                     <small>STT · hearing the customer</small>
                 </div>
 
-                <span class="latency-value" id="sttLatency">N/A</span>
-
+                <div class="latency-metrics">
+                    <div>
+                        <small>First Partial</small>
+                        <span id="sttFirstPartial">N/A</span>
+                    </div>
+                    <div>
+                        <small>Finalization</small>
+                        <span id="sttFinalization">N/A</span>
+                    </div>
+                    <div>
+                        <small>Total</small>
+                        <span id="sttTotal">N/A</span>
+                    </div>
+                </div>
             </div>
 
             <!-- LANGUAGE MODEL -->
             <div class="latency-item">
-
                 <span class="latency-dot llm-dot"></span>
 
                 <div class="latency-info">
@@ -409,13 +419,20 @@
                     <small>LLM · writing the reply</small>
                 </div>
 
-                <span class="latency-value" id="llmLatency">N/A</span>
-
+                <div class="latency-metrics">
+                    <div>
+                        <small>TTFT</small>
+                        <span id="llmTTFT">N/A</span>
+                    </div>
+                    <div>
+                        <small>Total Generation</small>
+                        <span id="llmTotal">N/A</span>
+                    </div>
+                </div>
             </div>
 
             <!-- TEXT TO SPEECH -->
             <div class="latency-item">
-
                 <span class="latency-dot tts-dot"></span>
 
                 <div class="latency-info">
@@ -423,8 +440,16 @@
                     <small>TTS · speaking the reply</small>
                 </div>
 
-                <span class="latency-value" id="ttsLatency">N/A</span>
-
+                <div class="latency-metrics">
+                    <div>
+                        <small>First Audio</small>
+                        <span id="ttsFirstAudio">N/A</span>
+                    </div>
+                    <div>
+                        <small>Generation</small>
+                        <span id="ttsGeneration">N/A</span>
+                    </div>
+                </div>
             </div>
 
         </div>

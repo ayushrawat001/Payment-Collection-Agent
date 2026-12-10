@@ -23,9 +23,15 @@ from voice_agent import (
     transcribe_audio,
     classify_identity,
     generate_speech_response,
+    generate_streaming_tts,
     stream_speech_response,
     translate_messages,
-    generate_call_summary
+    generate_call_summary,
+    async_client,
+    base64,
+    RealtimeAudioInput,
+    RealtimeSpeechEnd,
+    RealtimeSpeechStart
 )
 from silero_vad import load_silero_vad
 from scipy.io import wavfile
@@ -218,6 +224,106 @@ async def stream_tts_background(websocket, answer, call_id, send_lock, stop_even
                 pass
 
 
+async def stream_tts_from_queue(
+    websocket, text_queue, call_id, send_lock, stop_event
+):
+    loop = asyncio.get_running_loop()
+
+    async def send_audio_chunk(chunk):
+        async with send_lock:
+            await websocket.send_bytes(chunk)
+
+    def generate_and_send(segment):
+
+        segment_start = time.perf_counter()
+        first_audio_time = None
+        last_audio_time = None
+        completed = False
+
+        for chunk in stream_speech_response(segment):
+
+            if stop_event.is_set():
+                break
+
+             # Record when the first audio chunk is generated
+            current_time = time.perf_counter()
+
+            if first_audio_time is None:
+                first_audio_time = current_time
+
+            last_audio_time = current_time
+
+            future = asyncio.run_coroutine_threadsafe(
+                send_audio_chunk(chunk),
+                loop
+            )
+
+            future.result()
+        else:
+            # The generator finished without interruption
+            completed = True
+
+        if not completed or stop_event.is_set():
+            return None
+
+        if first_audio_time is None or last_audio_time is None:
+            return None
+
+        first_audio_latency = first_audio_time - segment_start
+        generation_duration = last_audio_time - segment_start
+
+        return {
+            "first_audio": first_audio_latency,
+            "generation": generation_duration
+        }
+
+    try:
+        while not stop_event.is_set():
+
+            # Wait for the next LLM text segment
+            segment = await text_queue.get()
+
+            # None means the LLM has finished generating
+            if segment is None:
+                break
+
+            # Convert this sentence into audio
+            tts_data = await asyncio.to_thread(
+                generate_and_send,
+                segment
+            )
+            if tts_data is not None and not stop_event.is_set():
+
+                call_kpis[call_id]["tts"]["first_audio"].append(
+                    tts_data["first_audio"]
+                )
+
+                call_kpis[call_id]["tts"]["generation"].append(
+                    tts_data["generation"]
+                )
+
+        if stop_event.is_set():
+            return
+
+
+        async with send_lock:
+            await websocket.send_json({
+                "type": "agent_audio_end"
+            })
+
+    except Exception as error:
+        print("Streaming TTS queue error:", repr(error))
+
+        if not stop_event.is_set():
+            try:
+                async with send_lock:
+                    await websocket.send_json({
+                        "type": "agent_audio_error"
+                    })
+            except Exception:
+                pass
+
+
 @app.get("/api/customers/{cust_id}", dependencies=[Depends(require_admin)])
 def get_customer(cust_id:str):
     with open(CUSTOMER_FILE, "r", encoding="utf-8") as file:
@@ -307,6 +413,9 @@ async def voice_endpoint(
             detail="Voice processing failed."
         )
 
+def calculate_avg(values):
+    return round(sum(values) / len(values), 3) if values else None
+
 @app.get("/api/kpi/{call_id}", dependencies=[Depends(require_admin)])
 def get_kpi(call_id:str):
     kpis = call_kpis.get(call_id)
@@ -317,18 +426,19 @@ def get_kpi(call_id:str):
             detail="Call KPI data not found"
         )
     return {
-        "stt_avg": (
-            sum(kpis["stt"]) / len(kpis["stt"])
-            if kpis["stt"] else None
-        ),
-        "llm_avg": (
-            sum(kpis["llm"]) / len(kpis["llm"])
-            if kpis["llm"] else None
-        ),
-        "tts_avg": (
-            sum(kpis["tts"]) / len(kpis["tts"])
-            if kpis["tts"] else None
-        ),
+        "stt": {
+            "first_partial_avg": calculate_avg(kpis["stt"]["first_partial"]),
+            "finalization_avg": calculate_avg(kpis["stt"]["finalization"]),
+            "total_avg": calculate_avg(kpis["stt"]["total"])
+        },
+        "llm": {
+            "ttft_avg": calculate_avg(kpis["llm"]["ttft"]),
+            "total_avg": calculate_avg(kpis["llm"]["total"])
+        },
+        "tts": {
+            "first_audio_avg": calculate_avg(kpis["tts"]["first_audio"]),
+            "generation_avg": calculate_avg(kpis["tts"]["generation"])
+        }
     }
 
 
@@ -544,6 +654,40 @@ async def get_call_recording(call_id: str):
         )
 
 
+async def send_opening_audio_stream(websocket, opening_result, send_lock):
+
+    loop = asyncio.get_running_loop()
+
+    # Send greeting text and indicate that audio streaming is starting
+    async with send_lock:
+        await websocket.send_json({
+            "type": "agent_message_start",
+            "answer": opening_result["answer"],
+            "audio_mime_type": "audio/mpeg"
+        })
+
+    async def send_audio_chunk(chunk):
+        async with send_lock:
+            await websocket.send_bytes(chunk)
+
+    def stream_and_send():
+        for chunk in opening_result["audio_stream"]:
+
+            future = asyncio.run_coroutine_threadsafe(
+                send_audio_chunk(chunk),
+                loop
+            )
+
+            future.result()
+
+    await asyncio.to_thread(stream_and_send)
+
+    # Notify frontend that greeting audio is complete
+    async with send_lock:
+        await websocket.send_json({
+            "type": "agent_audio_end"
+        })
+
 @app.websocket("/ws/audio")
 async def audio_websocket(websocket: WebSocket, cust_id:str):
     if not websocket.session.get("authenticated"):
@@ -558,9 +702,19 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
     call_id = str(uuid.uuid4())
 
     call_kpis[call_id] = {
-        "stt": [],
-        "llm": [],
-        "tts": [],
+        "stt": {
+            "first_partial": [],
+            "finalization": [],
+            "total": []
+        },
+        "llm": {
+                "ttft": [],
+                "total": []
+            },
+        "tts": {
+            "first_audio": [],
+            "generation": []
+        }
     }
     await websocket.send_json({
         "type": "call_started",
@@ -573,221 +727,493 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
     speech_started = False
     silence_chunks = 0
     SILENCE_LIMIT = 32
+    speech_confirmation_count = 0
+    SPEECH_CONFIRMATION_LIMIT = 5
     utterance_buffer = []
+    temp_utterance_buffer = []
 
     try:
-        opening_result = await asyncio.to_thread(
-            generate_opening_audio,
-            customer
-        )
+        background_tasks = set()
+        async with async_client.speech_to_text_realtime_streaming.connect(
+            language_code="hi-IN",
+            model="saaras:v4",
+            stream_type="fast",
+            endpointing="manual",
+            encoding="linear16",
+            sample_rate="16000"
+        ) as stt_ws:
 
-        await websocket.send_json({
-            "type": "agent_message",
-            **opening_result
-        })
+            stt_final_queue = asyncio.Queue()
 
-        while True:
-            message = await websocket.receive()
+            stt_first_audio_time = None
+            stt_first_partial_time = None
+            stt_speech_end_time = None
+            stt_final_time = None
 
-            if message["type"] == "websocket.disconnect":
-                break
+            async def receive_stt_events():
 
-            if message.get("text") == "end_of_audio":
-                break
+                nonlocal stt_first_partial_time, stt_final_time
+
+                async for stt_message in stt_ws:
+
+                    if stt_message.event == "transcript.partial":
+
+                        if stt_first_partial_time is None:
+                            stt_first_partial_time = time.perf_counter()
 
 
-            audio_chunk = message.get("bytes")
-
-            if audio_chunk is None:
-                continue
-
-            if len(audio_chunk) % 2 != 0:
-                continue
-
-            pcm_samples = np.frombuffer(audio_chunk, dtype=np.int16)
-
-            audio_float = pcm_samples.astype(np.float32) / 32768.0
-            audio_buffer = np.concatenate((audio_buffer, audio_float))
-
-            while len(audio_buffer) >= VAD_CHUNK_SIZE:
-                vad_chunk = audio_buffer[:VAD_CHUNK_SIZE]
-                audio_buffer = audio_buffer[VAD_CHUNK_SIZE:]
-
-                audio_tensor = torch.from_numpy(vad_chunk.copy())
-                speech_prob = model(audio_tensor, 16000).item()
-
-                if speech_prob >= 0.65:
-                    if not speech_started:
-                        speech_started = True
-                        if active_tts_stop is not None:
-                            active_tts_stop.set()
                         async with send_lock:
-                            await websocket.send_json({"type": "speech_started"})       
+                            await websocket.send_json({
+                                "type": "stt_partial",
+                                "transcript": stt_message.text
+                            })
 
-                    silence_chunks = 0
-                
+                    elif stt_message.event == "transcript.final":
 
-               
-                if speech_started:
-                        utterance_buffer.append(vad_chunk)
+                        stt_final_time = time.perf_counter()
 
-                if speech_prob < 0.5 and speech_started:
-                    silence_chunks += 1
+                        await stt_final_queue.put(stt_message.text)
 
-                    if silence_chunks >= SILENCE_LIMIT:
+                        async with send_lock:
+                            await websocket.send_json({
+                                "type": "stt_final",
+                                "transcript": stt_message.text
+                            })
 
-                        utterance_audio = np.concatenate(utterance_buffer)
-                        utterance_buffer = []
-                        speech_started = False
+                    elif stt_message.event == "error":
+
+                        print("Sarvam STT Error:", stt_message.message)
+
+            stt_receiver_task = asyncio.create_task(
+                receive_stt_events()
+            )
+
+            opening_result = await asyncio.to_thread(
+                generate_opening_audio,
+                customer
+            )
+
+            await send_opening_audio_stream(
+                websocket,
+                opening_result,
+                send_lock
+            )
+
+            while True:
+                message = await websocket.receive()
+
+                if message["type"] == "websocket.disconnect":
+                    break
+
+                if message.get("text") == "end_of_audio":
+                    break
+
+
+                audio_chunk = message.get("bytes")
+
+                if audio_chunk is None:
+                    continue
+
+                if len(audio_chunk) % 2 != 0:
+                    continue
+
+                pcm_samples = np.frombuffer(audio_chunk, dtype=np.int16)
+
+                audio_float = pcm_samples.astype(np.float32) / 32768.0
+                audio_buffer = np.concatenate((audio_buffer, audio_float))
+
+                while len(audio_buffer) >= VAD_CHUNK_SIZE:
+                    vad_chunk = audio_buffer[:VAD_CHUNK_SIZE]
+                    audio_buffer = audio_buffer[VAD_CHUNK_SIZE:]
+
+                    audio_tensor = torch.from_numpy(vad_chunk.copy())
+                    speech_prob = model(audio_tensor, 16000).item()
+
+                    speech_just_confirmed = False
+
+                    if speech_prob >= 0.5:
+
+                        if not speech_started:
+                            speech_confirmation_count += 1
+                            temp_utterance_buffer.append(vad_chunk)
+
+                            if speech_confirmation_count >= SPEECH_CONFIRMATION_LIMIT:
+
+                                speech_started = True
+                                speech_just_confirmed = True
+
+                                stt_first_audio_time = None
+                                stt_first_partial_time = None
+                                stt_speech_end_time = None
+                                stt_final_time = None
+
+                                # Tell Sarvam that customer speech has started
+
+                                await stt_ws.send_realtime_speech_start(
+                                    RealtimeSpeechStart()
+                                )
+
+                                # Send the buffered speech chunks to Sarvam
+                                for buffered_chunk in temp_utterance_buffer:
+
+                                    audio_int16 = (
+                                        np.clip(buffered_chunk, -1, 1) * 32767
+                                    ).astype(np.int16)
+
+                                    audio_bytes = audio_int16.tobytes()
+
+                                    audio_base64 = base64.b64encode(
+                                        audio_bytes
+                                    ).decode("utf-8")
+
+                                    if stt_first_audio_time is None:
+                                        stt_first_audio_time = time.perf_counter()
+
+                                    await stt_ws.send_realtime_audio_input(
+                                        RealtimeAudioInput(audio=audio_base64)
+                                    )
+
+                                utterance_buffer.extend(temp_utterance_buffer)
+                                temp_utterance_buffer = []
+
+                                speech_confirmation_count = 0
+                                if active_tts_stop is not None:
+                                    active_tts_stop.set()
+                                async with send_lock:
+                                    await websocket.send_json({"type": "speech_started"})       
+
                         silence_chunks = 0
-                        # Convert float32 audio to int16 PCM
-                        audio_int16 = (np.clip(utterance_audio, -1, 1) * 32767).astype(np.int16)
+                    else:
+                        if not speech_started:
+                            speech_confirmation_count = 0
+                            temp_utterance_buffer =[]
 
-                        # Write WAV audio into memory
-                        wav_buffer = io.BytesIO()
-                        wavfile.write(wav_buffer, 16000, audio_int16)
+                
+                    if speech_started and not speech_just_confirmed:
+                        utterance_buffer.append(vad_chunk)
+                        audio_int16 = (
+                            np.clip(vad_chunk, -1, 1) * 32767
+                        ).astype(np.int16)
 
-                        # Get WAV bytes for process_audio()
-                        wav_bytes = wav_buffer.getvalue()
-                        wav_buffer.close()
+                        audio_base64 = base64.b64encode(
+                            audio_int16.tobytes()
+                        ).decode("utf-8")
 
-                        
-                        if not identity_verified:
-                            customer_message = await asyncio.to_thread(
-                                transcribe_audio,
-                                wav_bytes,
-                                ".wav"
-                            )
+                        if stt_first_audio_time is None:
+                            stt_first_audio_time = time.perf_counter()
 
-                            if not customer_message:
-                                utterance_buffer = []
-                                speech_started = False
-                                silence_chunks = 0
-                                continue
-
-                            identity_result = await asyncio.to_thread(
-                                classify_identity,
-                                customer_message
-                            )
-
-                            async with send_lock:
-                                await websocket.send_json({
-                                    "type": "customer_transcript",
-                                    "transcript": customer_message
-                                })
-
-                            if identity_result == "true":
-        
-                                identity_verified = True
-                                opening_text = f"""धन्यवाद जी, मैं आपके {customer["product"]} के बकाया भुगतान के संबंध में जानकारी देने के लिए कॉल कर रही हूँ। कृपया बताइए कि आप अपना {customer["overdue_amt"]} कब तक चुका देंगे? """
-                                opening_result = await asyncio.to_thread(
-                                    generate_speech_response,
-                                    opening_text
-                                )
-                                async with send_lock:
-                                    await websocket.send_json({
-                                        "type": "agent_message",
-                                        **opening_result
-                                    })
-
-                                utterance_buffer = []
-                                speech_started = False
-                                silence_chunks = 0
-
-
-                            elif identity_result == "false":
-                                closing_text = "कोई बात नहीं जी, असुविधा के लिए क्षमा चाहती हूँ। आपका दिन शुभ हो।"
-
-                                closing_result = await asyncio.to_thread(
-                                    generate_speech_response,
-                                    closing_text
-                                )
-
-                                async with send_lock:
-                                    await websocket.send_json({
-                                        "type": "agent_message",
-                                        **closing_result
-                                    })
-                                break
-
-                            else:
-                                identity_uncertain_count += 1
-
-                                if identity_uncertain_count == 1:
-                                    opening_result = await asyncio.to_thread(
-                                        generate_opening_audio,
-                                        customer
-                                    )
-
-                                    async with send_lock:
-                                        await websocket.send_json({
-                                            "type": "agent_message",
-                                            **opening_result
-                                        })
-                                else:
-                                    retry_text = (
-                                        f"माफ़ कीजिए, क्या आप {customer.get('name', 'ग्राहक')} "
-                                        "बोल रहे हैं? कृपया हाँ या नहीं में बताइए।"
-                                    )
-
-
-                                    closing_result = await asyncio.to_thread(
-                                        generate_speech_response,
-                                        retry_text
-                                    )
-
-                                    async with send_lock:
-                                        await websocket.send_json({
-                                            "type": "agent_message",
-                                            **closing_result
-                                        })
-                                    break
-                                utterance_buffer = []
-                                speech_started = False
-                                silence_chunks = 0
-
-                            continue
-
-
-                        result = await asyncio.to_thread(
-                            process_audio,
-                            wav_bytes,
-                            audio_extension=".wav",
-                            customer=customer,
-                            stream_tts=True
+                        await stt_ws.send_realtime_audio_input(
+                            RealtimeAudioInput(audio=audio_base64)
                         )
 
-                        if result is not None:
-                            call_kpis[call_id]["stt"].append(result["latency"]["stt"])
-                            call_kpis[call_id]["llm"].append(result["latency"]["llm"])
+                    if speech_prob < 0.5 and speech_started:
+                        silence_chunks += 1
 
-                            # Send transcript and text response first
-                            async with send_lock:
-                                await websocket.send_json({
-                                    "type": "agent_response",
-                                    **result
-                                })
+                        if silence_chunks >= SILENCE_LIMIT:
 
-                            # Start TTS generation in the background
+                            await stt_ws.send_realtime_speech_end(
+                                RealtimeSpeechEnd()
+                            )
+
+                            stt_speech_end_time = time.perf_counter()
+                            utterance_audio = np.concatenate(utterance_buffer)
+                            utterance_buffer = []
+                            speech_started = False
+                            silence_chunks = 0
+                            speech_confirmation_count = 0
+                            temp_utterance_buffer = []
+                            # Convert float32 audio to int16 PCM
+                            audio_int16 = (np.clip(utterance_audio, -1, 1) * 32767).astype(np.int16)
+
+                            # Write WAV audio into memory
+                            wav_buffer = io.BytesIO()
+                            wavfile.write(wav_buffer, 16000, audio_int16)
+
+                            # Get WAV bytes for process_audio()
+                            wav_bytes = wav_buffer.getvalue()
+                            wav_buffer.close()
+
+                            
+                            if not identity_verified:
+                                # customer_message = await asyncio.to_thread(
+                                #     transcribe_audio,
+                                #     wav_bytes,
+                                #     ".wav"
+                                # )
+                                customer_message = await stt_final_queue.get()
+                                customer_message = customer_message.strip()
+                                llm_start_time = stt_final_time
+
+                                if customer_message and all([
+                                    stt_first_audio_time is not None,
+                                    stt_first_partial_time is not None,
+                                    stt_speech_end_time is not None,
+                                    stt_final_time is not None
+                                ]):
+                                    stt_first_partial_latency = (
+                                        stt_first_partial_time - stt_first_audio_time
+                                    )
+
+                                    stt_finalization_latency = (
+                                        stt_final_time - stt_speech_end_time
+                                    )
+
+                                    stt_total_latency = (
+                                        stt_final_time - stt_first_audio_time
+                                    )
+
+
+                                if not customer_message:
+                                    utterance_buffer = []
+                                    speech_started = False
+                                    silence_chunks = 0
+                                    speech_confirmation_count = 0
+                                    temp_utterance_buffer = []
+                                    continue
+
+                                identity_result = await asyncio.to_thread(
+                                    classify_identity,
+                                    customer_message
+                                )
+
+                                async with send_lock:
+                                    await websocket.send_json({
+                                        "type": "customer_transcript",
+                                        "transcript": customer_message
+                                    })
+
+                                if identity_result == "true":
+            
+                                    identity_verified = True
+                                    opening_text = f"""धन्यवाद जी, मैं आपके {customer["product"]} के बकाया भुगतान के संबंध में जानकारी देने के लिए कॉल कर रही हूँ। कृपया बताइए कि आप अपना {customer["overdue_amt"]} कब तक चुका देंगे? """
+                                    opening_result = await asyncio.to_thread(
+                                        generate_streaming_tts,
+                                        opening_text
+                                    )
+                                    await send_opening_audio_stream(
+                                        websocket,
+                                        opening_result,
+                                        send_lock
+                                    )
+
+                                    utterance_buffer = []
+                                    temp_utterance_buffer = []
+                                    speech_started = False
+                                    silence_chunks = 0
+                                    speech_confirmation_count = 0
+
+                                elif identity_result == "false":
+                                    closing_text = "कोई बात नहीं जी, असुविधा के लिए क्षमा चाहती हूँ। आपका दिन शुभ हो।"
+
+                                    closing_result = await asyncio.to_thread(
+                                        generate_streaming_tts,
+                                        closing_text
+                                    )
+
+                                    await send_opening_audio_stream(
+                                        websocket,
+                                        closing_result,
+                                        send_lock
+                                    )
+                                    break
+
+                                else:
+                                    identity_uncertain_count += 1
+
+                                    if identity_uncertain_count == 1:
+                                        opening_result = await asyncio.to_thread(
+                                            generate_opening_audio,
+                                            customer
+                                        )
+
+                                        await send_opening_audio_stream(
+                                            websocket,
+                                            opening_result,
+                                            send_lock
+                                        )
+                                    else:
+                                        retry_text = (
+                                            f"माफ़ कीजिए, क्या आप {customer.get('name', 'ग्राहक')} "
+                                            "बोल रहे हैं? कृपया हाँ या नहीं में बताइए।"
+                                        )
+
+
+                                        retry_result = await asyncio.to_thread(
+                                            generate_streaming_tts,
+                                            retry_text
+                                        )
+
+                                        await send_opening_audio_stream(
+                                            websocket,
+                                            retry_result,
+                                            send_lock
+                                        )
+                                        break
+                                    utterance_buffer = []
+                                    temp_utterance_buffer = []
+                                    speech_started = False
+                                    silence_chunks = 0
+                                    speech_confirmation_count = 0
+
+                                continue
+
+
+                            # Get the final transcript from Realtime STT
+                            customer_message = await stt_final_queue.get()
+                            customer_message = customer_message.strip()
+                            llm_start_time = stt_final_time
+
+                            stt_first_partial_latency = None
+                            stt_finalization_latency = None
+                            stt_total_latency = None
+
+                            if customer_message and all([
+                                stt_first_audio_time is not None,
+                                stt_first_partial_time is not None,
+                                stt_speech_end_time is not None,
+                                stt_final_time is not None
+                            ]):
+                                stt_first_partial_latency = (
+                                    stt_first_partial_time - stt_first_audio_time
+                                )
+
+                                stt_finalization_latency = (
+                                    stt_final_time - stt_speech_end_time
+                                )
+
+                                stt_total_latency = (
+                                    stt_final_time - stt_first_audio_time
+                                )
+
+                                if stt_first_partial_latency is not None:
+                                    call_kpis[call_id]["stt"]["first_partial"].append(
+                                        stt_first_partial_latency
+                                    )
+
+                                if stt_finalization_latency is not None:
+                                    call_kpis[call_id]["stt"]["finalization"].append(
+                                        stt_finalization_latency
+                                    )
+
+                                if stt_total_latency is not None:
+                                    call_kpis[call_id]["stt"]["total"].append(
+                                        stt_total_latency
+                                    )
+
+                            stt_latencies = {
+                                "first_partial": stt_first_partial_latency,
+                                "finalization": stt_finalization_latency,
+                                "total": stt_total_latency
+                            }
+
+                            if not customer_message:
+                                continue
+
+                            text_queue = asyncio.Queue()
+
+                            loop = asyncio.get_running_loop()
+
                             active_tts_stop = threading.Event()
 
-                            asyncio.create_task(
-                                stream_tts_background(
+                            def on_text_segment(segment, queue=text_queue, event_loop=loop):
+                                future = asyncio.run_coroutine_threadsafe(
+                                    queue.put(segment),
+                                    event_loop
+                                )
+                                future.result()
+
+                            async with send_lock:
+                                await websocket.send_json({
+                                    "type": "agent_stream_start"
+                                })
+                            # Start TTS consumer BEFORE starting/waiting for LLM
+                            tts_task = asyncio.create_task(
+                                stream_tts_from_queue(
                                     websocket,
-                                    result["answer"],
+                                    text_queue,
                                     call_id,
                                     send_lock,
                                     active_tts_stop
                                 )
                             )
+                            
+                            # Send transcript directly to the LLM
+                            llm_task = asyncio.create_task(
+                                asyncio.to_thread(
+                                    process_audio,
+                                    customer=customer,
+                                    stream_tts=True,
+                                    customer_message=customer_message,
+                                    stt_latencies=stt_latencies,
+                                    llm_start_time=llm_start_time,
+                                    on_text_segment=on_text_segment
+                                )
+                            )
 
-                        utterance_buffer = []
-                        speech_started = False
-                        silence_chunks = 0
-                    
-                continue
-            async with send_lock:
-                await websocket.send_text("chunk_received")
+                            async def finish_llm_and_tts(
+                                current_llm_task,
+                                current_text_queue,
+                                current_tts_task
+                            ):
+
+                                try:
+                                    # Wait for LLM generation to finish
+                                    result = await current_llm_task
+
+                                    if result is not None:
+
+                                        llm_data = result["latency"]["llm"]
+
+                                        if llm_data["ttft"] is not None:
+                                            call_kpis[call_id]["llm"]["ttft"].append(
+                                                llm_data["ttft"]
+                                            )
+
+                                        if llm_data["total"] is not None:
+                                            call_kpis[call_id]["llm"]["total"].append(
+                                                llm_data["total"]
+                                            )
+
+                                        # Send complete LLM response to frontend
+                                        async with send_lock:
+                                            await websocket.send_json({
+                                                "type": "agent_response",
+                                                **result
+                                            })
+
+                                except Exception as error:
+                                    print("LLM processing error:", repr(error))
+
+                                finally:
+                                    # Tell TTS that no more sentences are coming
+                                    await current_text_queue.put(None)
+
+                                    # Wait for TTS to finish
+                                    await current_tts_task
+
+
+                            # Run completion handling in the background
+                            completion_task = asyncio.create_task(
+                                finish_llm_and_tts(
+                                    llm_task,
+                                    text_queue,
+                                    tts_task
+                                )
+                            )
+                            background_tasks.add(completion_task)
+                            completion_task.add_done_callback(
+                                background_tasks.discard
+                            )
+
+                            utterance_buffer = []
+                            temp_utterance_buffer = []
+                            speech_started = False
+                            silence_chunks = 0
+                            speech_confirmation_count = 0
+                        
+                    continue
+                async with send_lock:
+                    await websocket.send_text("chunk_received")
     except Exception as e:
         import traceback
 

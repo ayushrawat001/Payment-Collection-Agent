@@ -4,9 +4,17 @@ import time
 import json
 from dotenv import load_dotenv
 from pathlib import Path
-from sarvamai import SarvamAI
+from sarvamai import (
+    SarvamAI, 
+    AsyncSarvamAI,
+    RealtimeAudioInput,
+    RealtimeEnd,
+    RealtimeSpeechStart,
+    RealtimeSpeechEnd )
 import datetime
-
+import base64
+import asyncio
+import inspect
 
 load_dotenv()           
 
@@ -24,6 +32,32 @@ client = SarvamAI(
     api_subscription_key=os.getenv("SARVAM_API_KEY")
 )
 
+
+async_client = AsyncSarvamAI(
+    api_subscription_key=os.getenv("SARVAM_API_KEY")
+)
+
+
+
+async def inspect_realtime_socket():
+
+    async with async_client.speech_to_text_realtime_streaming.connect(
+        language_code="hi-IN",
+        model="saaras:v4",
+        stream_type="fast",
+        endpointing="manual",
+        encoding="linear16",
+        sample_rate="16000"
+    ) as stt_ws:
+
+        print("Connected socket methods:")
+
+        print([
+            name for name in dir(stt_ws)
+            if not name.startswith("_")
+        ])
+
+# asyncio.run(inspect_realtime_socket())
 
 def translate_messages(texts):
     prompt = f"""
@@ -79,19 +113,18 @@ def generate_opening_audio(customer):
         
         try:
             opening_message = create_opening_message(customer)
-            print("Calling Sarvam TTS API...")
-            tts_response = client.text_to_speech.convert(
+            
+            tts_response = client.text_to_speech.convert_stream(
                 model="bulbul:v3",
                 text=opening_message,
                 language_code="hi-IN",
-                speaker="ritu"
+                speaker="ritu",
+                output_audio_codec="mp3"
             )
-            print("Sarvam TTS API successful!")
-
+            
             return {
                     "answer": opening_message,
-                    "audio_base64": tts_response.audios[0],
-                    "audio_mime_type": "audio/wav"
+                    "audio_stream" : tts_response
                 }
         except Exception as e:
             print("\n========== SARVAM TTS ERROR ==========")
@@ -100,6 +133,26 @@ def generate_opening_audio(customer):
             print("=====================================")
 
             raise
+
+def generate_streaming_tts(text):
+
+    try:
+        tts_response = client.text_to_speech.convert_stream(
+            model="bulbul:v3",
+            text=text,
+            language_code="hi-IN",
+            speaker="ritu",
+            output_audio_codec="mp3"
+        )
+
+        return {
+            "answer": text,
+            "audio_stream": tts_response
+        }
+
+    except Exception as e:
+        print("Streaming TTS Error:", repr(e))
+        raise
 
 def generate_speech_response(text):
     response = client.text_to_speech.convert(
@@ -193,7 +246,17 @@ def transcribe_audio(audio_bytes, audio_extension):
             os.remove(audio_path)
 
 
-def process_audio(audio_bytes, audio_extension=".webm",customer = None, stream_tts=False):
+def process_audio(
+    audio_bytes=None,
+    audio_extension=".webm",
+    customer=None,
+    stream_tts=False,
+    customer_message=None,
+    stt_latencies=None,
+    llm_start_time=None,
+    on_text_segment=None
+    ):
+
 
     messages = [
     {
@@ -361,29 +424,42 @@ Your goal is to conduct a respectful, concise, accurate payment collection conve
     }
 ]
     
-    # 1. Save the browser's uploaded audio temporarily
-    with tempfile.NamedTemporaryFile(
-        suffix=audio_extension,
-        delete=False
-    ) as temp_audio:
-        temp_audio.write(audio_bytes)
-        audio_path = temp_audio.name
+    audio_path = None
 
     try:
-        # 2. Convert customer speech to text
+        # Use Batch STT only when no transcript is provided
+        if not customer_message:
 
-        with open(audio_path, "rb") as audio_file:
-            stt_start = time.perf_counter()
-            stt_response = client.speech_to_text.transcribe(
-                file=audio_file,
-                mode="transcribe",
-                model="saaras:v4",
-                language_code="hi-IN"
-            )
-        
-        stt_latency = time.perf_counter() - stt_start
+            if audio_bytes is None:
+                raise ValueError("Audio bytes are missing.")
 
-        customer_message = stt_response.transcript.strip()
+            # Save audio temporarily
+            with tempfile.NamedTemporaryFile(
+                suffix=audio_extension,
+                delete=False
+            ) as temp_audio:
+                temp_audio.write(audio_bytes)
+                audio_path = temp_audio.name
+
+            # Batch STT fallback
+            with open(audio_path, "rb") as audio_file:
+
+                stt_start = time.perf_counter()
+
+                stt_response = client.speech_to_text.transcribe(
+                    file=audio_file,
+                    mode="transcribe",
+                    model="saaras:v4",
+                    language_code="hi-IN"
+                )
+
+            stt_latency = time.perf_counter() - stt_start
+            customer_message = stt_response.transcript.strip()
+
+        else:
+            # Realtime STT transcript already received
+            customer_message = customer_message.strip()
+
         if not customer_message:
             return None
 
@@ -394,16 +470,90 @@ Your goal is to conduct a respectful, concise, accurate payment collection conve
         })
 
         try:
-            llm_start = time.perf_counter()
-            llm_response = client.chat.completions(
+            llm_start = (
+                llm_start_time
+                if llm_start_time is not None
+                else time.perf_counter()
+            )
+
+            llm_first_chunk_time = None
+            llm_last_chunk_time = None
+
+            llm_stream = client.chat.completions(
                 model="sarvam-105b-conversations",
                 max_tokens=400,
-                messages=messages
+                messages=messages,
+                stream=True
             )
-            llm_latency = time.perf_counter() - llm_start
 
-            answer = llm_response.choices[0].message.content
+            answer_parts = []
+            pending_text = ""
 
+            for chunk in llm_stream:
+
+                if not chunk.choices:
+                    continue
+
+                content = chunk.choices[0].delta.content
+
+                if not content:
+                    continue
+
+                # Capture first and last successful text chunk timestamps
+                current_time = time.perf_counter()
+
+                if llm_first_chunk_time is None:
+                    llm_first_chunk_time = current_time
+
+                llm_last_chunk_time = current_time
+                # Preserve the complete LLM response
+                answer_parts.append(content)
+
+                # Buffer incoming text
+                pending_text += content
+
+                # Send complete sentences as they become available
+                while True:
+
+                    boundary = next(
+                        (
+                            i for i, char in enumerate(pending_text)
+                            if char in ".,!?।\n"
+                        ),
+                        None
+                    )
+
+                    if boundary is None:
+                        break
+
+                    segment = pending_text[:boundary + 1].strip()
+                    pending_text = pending_text[boundary + 1:]
+
+                    if segment and on_text_segment:
+                        on_text_segment(segment)
+
+            # Send any remaining text after LLM generation finishes
+            remaining_text = pending_text.strip()
+
+            if remaining_text and on_text_segment:
+                on_text_segment(remaining_text)
+
+            answer = "".join(answer_parts)
+
+            # Calculate LLM KPIs
+            llm_ttft = (
+                llm_first_chunk_time - llm_start
+                if llm_first_chunk_time is not None
+                else None
+            )
+
+            llm_total_latency = (
+                llm_last_chunk_time - llm_start
+                if llm_last_chunk_time is not None
+                else None
+            )
+
+            
             messages.append({
                 "role": "assistant",
                 "content": answer
@@ -420,8 +570,11 @@ Your goal is to conduct a respectful, concise, accurate payment collection conve
                 "transcript": customer_message,
                 "answer": answer,
                 "latency": {
-                    "stt": stt_latency,
-                    "llm": llm_latency
+                    "stt": stt_latencies or {},
+                    "llm": {
+                            "ttft": llm_ttft,
+                            "total": llm_total_latency
+                        }
                 }
             }
 
@@ -444,15 +597,17 @@ Your goal is to conduct a respectful, concise, accurate payment collection conve
             "audio_base64": audio_base64,
             "audio_mime_type": "audio/wav",
             "latency": {
-                "stt": stt_latency,
-                "llm": llm_latency,
+                "stt": stt_latencies or {},
+                "llm": {
+                            "ttft": llm_ttft,
+                            "total": llm_total_latency
+                        },
                 "tts": tts_latency
             }
         }
 
     finally:
-        # 6. Delete the temporary audio file
-        if os.path.exists(audio_path):
+        if audio_path and os.path.exists(audio_path):
             os.remove(audio_path)
 
 def generate_call_summary(customer, messages):
