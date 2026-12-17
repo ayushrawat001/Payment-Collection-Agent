@@ -211,6 +211,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const customer = callData.customer;
 
     async function generateCallSummary() {
+
         try {
             const response = await fetch(
                 `${BACKEND_URL}/api/generate-summary`,
@@ -221,13 +222,16 @@ document.addEventListener("DOMContentLoaded", async () => {
                         "Content-Type": "application/json"
                     },
                     body: JSON.stringify({
+                        call_id: callData.callId,
                         customer: callData.customer,
                         messages: callData.messages
                     })
                 }
             );
-
+            
             if (!response.ok) {
+                const errorData = await response.json();
+                console.error("422 DETAILS:", JSON.stringify(errorData, null, 2));
                 throw new Error("Failed to generate call summary");
             }
 
@@ -257,6 +261,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
     }
 
+  
     generateCallSummary();
 
     // Fetch the call recording from Render

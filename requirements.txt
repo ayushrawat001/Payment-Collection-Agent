@@ -11,3 +11,6 @@ torch==2.13.0+cpu
 imageio-ffmpeg
 bcrypt
 itsdangerous
+sqlalchemy
+psycopg[binary]
+supabase

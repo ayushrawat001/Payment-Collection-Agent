@@ -14,7 +14,7 @@ from imageio_ffmpeg import get_ffmpeg_exe
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException,Form, WebSocket, WebSocketDisconnect, Request, Depends
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 from voice_agent import (
@@ -38,6 +38,11 @@ from scipy.io import wavfile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dotenv import load_dotenv
+from database.connection import get_db, SessionLocal
+from database.models import Customer, Call
+from sqlalchemy.orm import Session
+from supabase import create_client
+
 
 
 load_dotenv()
@@ -45,6 +50,14 @@ FFMPEG_PATH = get_ffmpeg_exe()
 model = load_silero_vad()
 VAD_CHUNK_SIZE = 512
 model.reset_states()
+
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+
+supabase = create_client(
+    SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY
+)
 
 app = FastAPI()
 
@@ -75,7 +88,7 @@ app.add_middleware(
 )
 
 
-CUSTOMER_FILE = Path(__file__).parent/"temp_customers.json"
+# CUSTOMER_FILE = Path(__file__).parent/"temp_customers.json"
 RECORDINGS_DIR = Path(tempfile.gettempdir()) / "payment_call_recordings"
 
 
@@ -324,70 +337,91 @@ async def stream_tts_from_queue(
                 pass
 
 
+def fetch_customer(db: Session, cust_id: str):
+
+    customer = db.query(Customer).filter(
+        Customer.id == cust_id
+    ).first()
+
+    if customer is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Customer Not Found"
+        )
+
+    return {
+        "id": customer.id,
+        "name": customer.name,
+        "product": customer.product,
+        "outstanding": float(customer.outstanding) if customer.outstanding is not None else None,
+        "overdue": customer.overdue,
+        "overdue_amt": float(customer.overdue_amt) if customer.overdue_amt is not None else None,
+        "due_date": customer.due_date.isoformat() if customer.due_date else None,
+        "latest_outcome": customer.latest_outcome,
+        "latest_promise_date": customer.latest_promise_date.isoformat() if customer.latest_promise_date else None,
+        "latest_promise_amount": float(customer.latest_promise_amount) if customer.latest_promise_amount is not None else None
+    }
+
 @app.get("/api/customers/{cust_id}", dependencies=[Depends(require_admin)])
-def get_customer(cust_id:str):
-    with open(CUSTOMER_FILE, "r", encoding="utf-8") as file:
-        data = json.load(file)
-
-    for customer in data["customers"]:
-        if customer["id"] == cust_id:
-            return customer
-
-    raise HTTPException(
-        status_code=404,
-        detail="Customer Not Found"
-    )
+def get_customer(cust_id:str, db: Session = Depends(get_db)):
+    return fetch_customer(db, cust_id)
 
 @app.get("/api/customers", dependencies=[Depends(require_admin)])
-def get_all_customers():
-    try:
-        with open(CUSTOMER_FILE,"r", encoding="utf-8") as file:
-            data = json.load(file)
-        customers = data.get("customers",[])
-        if not isinstance(customers, list):
-            raise HTTPException(
-                status_code=500,
-                detail="Invalid customer data format."
-            )
+def get_all_customers(db : Session = Depends(get_db)):
 
-        return {
-            "customers": customers,
-            "total": len(customers)
-        }
-    except FileNotFoundError:
-        raise HTTPException(
-            status_code=500,
-            detail="Customer data file not found."
-        )
+    customers = db.query(Customer).all()
+    customer_list = []
+
+    for customer in customers:
+        customer_list.append({
+            "id": customer.id,
+            "name": customer.name,
+            "product": customer.product,
+            "outstanding": float(customer.outstanding) if customer.outstanding is not None else None,
+            "overdue": customer.overdue,
+            "overdue_amt": float(customer.overdue_amt) if customer.overdue_amt is not None else None,
+            "due_date": customer.due_date.isoformat() if customer.due_date else None,
+            "latest_outcome": customer.latest_outcome,
+            "latest_promise_date": customer.latest_promise_date.isoformat() if customer.latest_promise_date else None,
+            "latest_promise_amount": float(customer.latest_promise_amount) if customer.latest_promise_amount is not None else None
+        })
+
+    return {
+        "customers": customer_list,
+        "total": len(customer_list)
+    }
+
     
-    except json.JSONDecodeError:
-        raise HTTPException(
-            status_code=500,
-            detail="Customer data file contains invalid JSON."
-        )  
+     
 
 @app.post("/api/voice", dependencies=[Depends(require_admin)])
 async def voice_endpoint(
     audio: UploadFile = File(...),
-    cust_id: str = Form(...)
+    cust_id: str = Form(...),
+    db : Session = Depends(get_db)
     ):
     try:
         audio_bytes = await audio.read()
 
-        with open(CUSTOMER_FILE,"r",encoding="utf-8") as file:
-            data = json.load(file)
+        customer_record = db.query(Customer).filter(
+            Customer.id == cust_id
+        ).first()
 
-        customer = None
-        for item in data["customers"]:
-            if item["id"] == cust_id:
-                customer = item
-                break
-
-        if customer is None:
+        if customer_record is None:
             raise HTTPException(
                 status_code=404,
                 detail="Customer Not Found"
             )
+
+        customer = {
+            "id": customer_record.id,
+            "name": customer_record.name,
+            "product": customer_record.product,
+            "outstanding": float(customer_record.outstanding) if customer_record.outstanding is not None else None,
+            "overdue": customer_record.overdue,
+            "overdue_amt": float(customer_record.overdue_amt) if customer_record.overdue_amt is not None else None,
+            "due_date": customer_record.due_date.isoformat() if customer_record.due_date else None
+        }
         
         if not audio_bytes:
             raise HTTPException(
@@ -447,19 +481,43 @@ class TranslationRequest(BaseModel):
 
 
 class SummaryRequest(BaseModel):
+    call_id: str
     customer: dict
     messages: list[dict]
 
 
 @app.post("/api/generate-summary", dependencies=[Depends(require_admin)])
-async def generate_summary_endpoint(payload: SummaryRequest):
-
+async def generate_summary_endpoint(payload: SummaryRequest, db: Session = Depends(get_db)):
     try:
         summary = await asyncio.to_thread(
             generate_call_summary,
             payload.customer,
             payload.messages
         )
+
+        summary_data = (
+            json.loads(summary) if isinstance(summary, str) else summary
+        )
+
+        call_record = db.query(Call).filter(
+            Call.call_id == payload.call_id
+        ).first()
+
+        if call_record is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Call record not found"
+            )
+
+        call_record.transcript = json.dumps(
+            payload.messages,
+            ensure_ascii=False
+        )
+
+        call_record.ai_summary = json.dumps(summary_data["summary"])
+        call_record.next_step = summary_data["next_step"]
+
+        db.commit()
 
         return {
             "summary": summary
@@ -550,7 +608,8 @@ def convert_webm_to_wav(recording_bytes, call_id):
 async def upload_call_recording(
     call_id: str,
     cust_id: str = Form(...),
-    recording: UploadFile = File(...)
+    recording: UploadFile = File(...),
+    db: Session = Depends(get_db)
 ):
     try:
         # Validate call ID
@@ -562,14 +621,19 @@ async def upload_call_recording(
                 detail="Invalid call ID."
             )
 
+         # Find existing call record
+        call_record = db.query(Call).filter(
+            Call.call_id == safe_call_id,
+            Call.customer_id == cust_id
+        ).first()
+
+        if call_record is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Call record not found"
+            )
         # Read uploaded WebM data
         recording_bytes = await recording.read()
-
-        if not recording_bytes:
-            raise HTTPException(
-                status_code=400,
-                detail="Empty recording received."
-            )
 
         # Convert and temporarily save WAV
         wav_path = await asyncio.to_thread(
@@ -578,23 +642,49 @@ async def upload_call_recording(
             safe_call_id
         )
 
+        # Read converted WAV file
+        wav_bytes = wav_path.read_bytes()
+
+        # Storage object path
+        storage_path = f"calls/{safe_call_id}.wav"
+
+        #upload WAV to supabase storage
+        await asyncio.to_thread(
+            lambda : supabase.storage
+                .from_("call-recordings")
+                .upload(
+                    storage_path,
+                    wav_bytes,
+                    file_options={
+                        "content-type": "audio/wav",
+                        "upsert": "true"
+                    }
+                )
+        )
+
+        # Save storage path to calls table
+        call_record.recording_path = storage_path
+        db.commit()
+
+
         # Return JSON confirmation instead of WAV bytes
         return {
-            "message": "Recording saved temporarily.",
+            "message": "Recording uploaded successfully",
             "call_id": safe_call_id,
-            "filename": wav_path.name,
-            "size_bytes": wav_path.stat().st_size
+            "recording_path" : storage_path,
+            "size_bytes": len(wav_bytes)
         }
 
     except HTTPException:
         raise
 
     except Exception as error:
-        print("Recording conversion error:", repr(error))
+        db.rollback()
+        print("Recording upload error", repr(error))
 
         raise HTTPException(
             status_code=500,
-            detail="Recording conversion failed."
+            detail="Recording upload failed."
         )
 
 
@@ -607,7 +697,10 @@ def delete_recording_file(file_path: Path):
 
 
 @app.get("/api/recordings/{call_id}", dependencies=[Depends(require_admin)])
-async def get_call_recording(call_id: str):
+async def get_call_recording(
+    call_id: str,
+    db: Session = Depends(get_db)
+):
 
     try:
         # Validate call ID
@@ -619,28 +712,44 @@ async def get_call_recording(call_id: str):
                 detail="Invalid call ID."
             )
 
-        # Find the saved WAV file
-        wav_path = RECORDINGS_DIR / f"call-{safe_call_id}.wav"
+         # Find call record in database
+        call_record = db.query(Call).filter(
+            Call.call_id == safe_call_id
+        ).first()
 
-        if not wav_path.is_file():
+        if call_record is None:
             raise HTTPException(
                 status_code=404,
-                detail="Recording not found or already fetched."
+                detail="Call record not found."
             )
 
-        # Send WAV and delete it after response delivery
-        return FileResponse(
-            path=str(wav_path),
+        # Get recording path from database
+        recording_path = call_record.recording_path
+
+        if not recording_path:
+            raise HTTPException(
+                status_code=404,
+                detail="Call record not found."
+            )
+
+        wav_bytes = await asyncio.to_thread(
+            lambda: supabase.storage
+                .from_("call-recordings")
+                .download(recording_path)
+        )
+
+
+        #return WAV audio
+
+        return Response(
+            content = wav_bytes,
             media_type="audio/wav",
             headers={
-                "Content-Disposition":
-                    f'inline; filename="call-{safe_call_id}.wav"'
-            },
-            background=BackgroundTask(
-                delete_recording_file,
-                wav_path
-            )
+                "content-Disposition":
+                    f'inline;filename="call-{safe_call_id}.wav"'
+            }
         )
+
 
     except HTTPException:
         raise
@@ -699,6 +808,9 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
     await websocket.accept()
     send_lock = asyncio.Lock()
     active_tts_stop = None
+
+    db = SessionLocal()
+
     call_id = str(uuid.uuid4())
 
     call_kpis[call_id] = {
@@ -716,11 +828,22 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
             "generation": []
         }
     }
+
+    customer = fetch_customer(db, cust_id)
+
+    new_call = Call(
+        call_id=call_id,
+        customer_id=cust_id
+    )
+
+    db.add(new_call)
+    db.commit()
+    
     await websocket.send_json({
         "type": "call_started",
         "call_id": call_id
     })
-    customer = get_customer(cust_id)
+    
     identity_verified = False
     identity_uncertain_count = 0
     audio_buffer = np.array([], dtype=np.float32)
@@ -784,7 +907,7 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
 
                         print("Sarvam STT Error:", stt_message.message)
 
-            stt_receiver_task = asyncio.create_task(
+            asyncio.create_task(
                 receive_stt_events()
             )
 
@@ -935,11 +1058,7 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
 
                             
                             if not identity_verified:
-                                # customer_message = await asyncio.to_thread(
-                                #     transcribe_audio,
-                                #     wav_bytes,
-                                #     ".wav"
-                                # )
+                               
                                 customer_message = await stt_final_queue.get()
                                 customer_message = customer_message.strip()
                                 llm_start_time = stt_final_time
@@ -1226,6 +1345,7 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
     finally:
         if active_tts_stop is not None:
             active_tts_stop.set()
+        db.close()
 
 app.mount(
     "/",
