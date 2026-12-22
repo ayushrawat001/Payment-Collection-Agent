@@ -520,6 +520,17 @@ async function startRecording() {
 
 // Stop recording
 async function stopRecording() {
+
+    // Immediately stop call timer
+    stopCallTimer();
+
+    // Immediately stop currently playing TTS
+    player.pause();
+    player.currentTime = 0;
+
+    // Capture exact duration at the moment End Call is clicked
+    const finalCallDuration = callSeconds;
+
     stopBtn.disabled = true;
     statusElement.textContent = "Ending call...";
 
@@ -583,7 +594,6 @@ async function stopRecording() {
     muteBtn.classList.remove("muted");
 
     statusElement.textContent = "Call ended.";
-    stopCallTimer();
 
     document.getElementById("waveform").classList.remove("active");
 
@@ -592,7 +602,7 @@ async function stopRecording() {
     const endedCallData = {
         callId: callId,
         customer: currentCustomer,
-        duration: callSeconds,
+        duration: finalCallDuration,
         messages: conversationMessages
     };
 

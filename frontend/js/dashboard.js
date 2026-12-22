@@ -129,6 +129,150 @@ function calculateStatistics(customers) {
     };
 }
 
+// ========================================
+// upload customer
+// ========================================
+const uploadCustomersBtn = document.getElementById("uploadCustomersBtn");
+const customerCsvInput = document.getElementById("customerCsvInput");
+
+uploadCustomersBtn.addEventListener("click", () => {
+    customerCsvInput.click();
+});
+
+customerCsvInput.addEventListener("change", (event) => {
+    const file = event.target.files[0];
+
+    if (!file) return;
+
+
+    const reader = new FileReader();
+
+    reader.onload = async (e) => {
+        const csvContent = e.target.result;
+
+        const headers = csvContent
+            .replace(/^\uFEFF/, "")
+            .trim()
+            .split(/\r?\n/)[0]
+            .trim()
+            .split(",")
+            .map(header => header.trim().toLowerCase());
+
+        const requiredHeaders = [
+            "id",
+            "name",
+            "product",
+            "outstanding",
+            "overdue",
+            "overdue_amt",
+            "due_date"
+        ];
+
+        const missingHeaders = requiredHeaders.filter(
+            header => !headers.includes(header)
+        );
+
+        if (missingHeaders.length > 0) {
+            alert(`Missing CSV columns: ${missingHeaders.join(", ")}`);
+            return;
+        }
+
+        const rows = csvContent
+            .trim()
+            .split(/\r?\n/)
+            .slice(1);
+
+        const customers = rows.map(row => {
+            const values = row.split(",");
+
+            return {
+                id: values[headers.indexOf("id")].trim(),
+                name: values[headers.indexOf("name")].trim(),
+                product: values[headers.indexOf("product")].trim(),
+                outstanding: Number(values[headers.indexOf("outstanding")]),
+                overdue: values[headers.indexOf("overdue")].trim().toLowerCase() === "true",
+                overdue_amt: Number(values[headers.indexOf("overdue_amt")]),
+                due_date: values[headers.indexOf("due_date")].trim()
+            };
+        });
+
+        console.log("Parsed customers:", customers);
+        const errors = [];
+        const seenIds = new Set();
+
+        customers.forEach((customer, index) => {
+            const rowNumber = index + 2;
+
+            if (!customer.id) {
+                errors.push(`Row ${rowNumber}: Customer ID is missing.`);
+            } else if (seenIds.has(customer.id)) {
+                errors.push(`Row ${rowNumber}: Duplicate customer ID: ${customer.id}`);
+            } else {
+                seenIds.add(customer.id);
+            }
+
+            if (!customer.name) {
+                errors.push(`Row ${rowNumber}: Name is missing.`);
+            }
+
+            if (!customer.product) {
+                errors.push(`Row ${rowNumber}: Product is missing.`);
+            }
+
+            if (!Number.isFinite(customer.outstanding) || customer.outstanding < 0) {
+                errors.push(`Row ${rowNumber}: Invalid outstanding amount.`);
+            }
+
+            if (!Number.isFinite(customer.overdue_amt) || customer.overdue_amt < 0) {
+                errors.push(`Row ${rowNumber}: Invalid overdue amount.`);
+            }
+
+            if (typeof customer.overdue !== "boolean") {
+                errors.push(`Row ${rowNumber}: Invalid overdue value.`);
+            }
+
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(customer.due_date) ||
+                Number.isNaN(Date.parse(customer.due_date)) ||
+                new Date(customer.due_date).toISOString().slice(0, 10) !== customer.due_date) {
+                errors.push(`Row ${rowNumber}: Invalid due date. Use YYYY-MM-DD.`);
+            }
+        });
+
+        if (errors.length > 0) {
+            console.log("CSV validation errors:", errors);
+            alert("CSV validation failed:\n" + errors.join("\n"));
+            return;
+        }
+        console.log("All customer records are valid!");
+
+        try {
+            const response = await fetch(`${BACKEND_URL}/api/customers/upload`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    customers: customers
+                })
+            });
+
+            const result = await response.json();
+
+            if (!response.ok) {
+                throw new Error(result.detail || "Upload failed");
+            }
+
+            alert(`${result.uploaded_count} customers uploaded successfully!`);
+            console.log("Upload result:", result);
+
+        } catch (error) {
+            console.error("Upload error:", error);
+            alert(error.message);
+        }
+    };
+
+    reader.readAsText(file);
+});
 
 // ========================================
 // DISPLAY STATISTICS
@@ -453,40 +597,68 @@ function renderCustomerTable(customers) {
         // 5. LAST OUTCOME
         // =================================
 
-        const outcomeCell =
-            document.createElement("td");
+        const outcomeCell = document.createElement("td");
+        const outcomeTag = document.createElement("span");
 
-        const outcomeTag =
-            document.createElement("span");
-
-        const outcome =
-            customer.last_outcome || "Not called yet";
+        const outcome = customer.latest_outcome || "Not called yet";
+        const normalizedOutcome = outcome.toLowerCase();
 
         outcomeTag.className = "outcome-tag";
-
-
-        const normalizedOutcome =
-            outcome.toLowerCase();
-
+        let outcomeText = outcome;
 
         if (normalizedOutcome.includes("promise")) {
-
             outcomeTag.classList.add("outcome-promise");
+            outcomeText = "Promise to pay";
 
         } else if (normalizedOutcome.includes("callback")) {
-
             outcomeTag.classList.add("outcome-callback");
+            outcomeText = "Callback";
 
-        } else if (normalizedOutcome.includes("refused")) {
-
+        } else if (normalizedOutcome === "refused_to_pay") {
             outcomeTag.classList.add("outcome-refused");
+            outcomeText = "Refused to pay";
 
+        } else if (normalizedOutcome === "paid_during_call") {
+            outcomeText = "Paid during call";
+        } else if (normalizedOutcome ==="no_answer"){
+            outcomeText = "No answer"
         }
 
-        outcomeTag.textContent = outcome;
+        
 
+        if (normalizedOutcome.includes("promise") && customer.latest_promise_date) {
+
+            const formattedDate = new Date(customer.latest_promise_date + "T00:00:00")
+                .toLocaleDateString("en-GB", {
+                    day: "2-digit",
+                    month: "short"
+                });
+
+            outcomeText = `Promise to pay · ${formattedDate}`;
+        }
+
+        if (normalizedOutcome.includes("callback") && customer.latest_callback_date) {
+
+            const formattedDate = new Date(customer.latest_callback_date + "T00:00:00")
+                .toLocaleDateString("en-GB", {
+                    day: "2-digit",
+                    month: "short"
+                });
+
+            const formattedTime = customer.latest_callback_time
+                ? new Date(`1970-01-01T${customer.latest_callback_time}`).toLocaleTimeString("en-US", {
+                    hour: "numeric",
+                    minute: "2-digit",
+                    hour12: true
+                })
+                : "";
+
+            outcomeText = `Callback · ${formattedDate}${formattedTime ? ", " + formattedTime : ""}`;
+        }
+
+
+        outcomeTag.textContent = outcomeText;
         outcomeCell.appendChild(outcomeTag);
-
 
         // =================================
         // 6. ACTION BUTTONS

@@ -195,6 +195,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     // STEP 1: Check authentication
     const isAuthenticated = await window.checkAdminAuth();
 
+
     // STEP 2: Stop if authentication fails
     if (!isAuthenticated) {
         return;
@@ -209,6 +210,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     const callData = JSON.parse(savedData);
     const customer = callData.customer;
+    const callId = callData.callId;
 
     async function generateCallSummary() {
 
@@ -263,6 +265,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   
     generateCallSummary();
+
+    
 
     // Fetch the call recording from Render
     loadCallRecording(callData.callId).catch(error => {
@@ -461,6 +465,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         } catch (error) {
             console.error("KPI loading error:", error);
         }
+    
     }
 
     loadCallPerformance();
@@ -640,5 +645,127 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("logoutBtn")?.addEventListener("click", () => {
         window.logoutAdmin();
     });
+
+    const outcomeRadios = document.querySelectorAll('input[name="callOutcome"]');
+
+    const promiseDetails = document.querySelector(".promise-details");
+    const callbackFields = document.querySelectorAll(".callback-field");
+    const saveOutcomeBtn = document.getElementById("saveOutcomeBtn");
+    const paidFields = document.querySelectorAll(".paid-field");
+
+
+
+    function updateOutcomeFields() {
+        const selectedOutcome = document.querySelector(
+            'input[name="callOutcome"]:checked'
+        )?.value;
+
+        const promiseDateField = document.getElementById("promiseDate").closest(".promise-field");
+        const promiseAmountField = document.getElementById("promiseAmount").closest(".promise-field");
+
+        const showPromise = selectedOutcome === "promise_to_pay";
+        const showCallback = selectedOutcome === "callback_requested";
+        const showPaid = selectedOutcome === "paid_during_call";
+
+        // Show parent container whenever any details are required
+        promiseDetails.style.display =
+            showPromise || showCallback || showPaid ? "grid" : "none";
+
+        // Promise fields
+        promiseDateField.style.display = showPromise ? "block" : "none";
+        promiseAmountField.style.display = showPromise ? "block" : "none";
+
+        // Callback fields
+        callbackFields.forEach(field => {
+            field.style.display = showCallback ? "block" : "none";
+        });
+
+        // Paid amount field
+        paidFields.forEach(field => {
+            field.style.display = showPaid ? "block" : "none";
+        });
+    }
+
+    
+
+    outcomeRadios.forEach(radio => {
+        radio.addEventListener("change", () => {
+
+            // Update selected class
+            document.querySelectorAll(".outcome-option").forEach(option => {
+                option.classList.remove("selected");
+            });
+
+            radio.closest(".outcome-option").classList.add("selected");
+
+            // Update visible fields
+            updateOutcomeFields();
+        });
+    });
+
+    saveOutcomeBtn.addEventListener("click", async () => {
+
+        const selectedOutcome = document.querySelector(
+            'input[name="callOutcome"]:checked'
+        )?.value;
+
+        console.log("Selected outcome:", selectedOutcome);
+        const promiseDate = document.getElementById("promiseDate").value;
+        const promiseAmount = document.getElementById("promiseAmount").value;
+
+        const callbackDate = document.getElementById("callbackDate").value;
+        const callbackTime = document.getElementById("callbackTime").value;
+
+        const outcomeAmount = document.getElementById("outcomeAmount").value;
+
+        let payload = {
+            outcome: selectedOutcome
+        };
+
+        if (selectedOutcome === "promise_to_pay") {
+            payload.promise_date = promiseDate;
+            payload.promise_amount = Number(promiseAmount);
+
+        } else if (selectedOutcome === "callback_requested") {
+            payload.callback_date = callbackDate;
+            payload.callback_time = callbackTime;
+
+        } else if (selectedOutcome === "paid_during_call") {
+            payload.outcome_amount = Number(outcomeAmount);
+        }
+
+        console.log("Payload to send:", payload);
+        
+        try {
+            const response = await fetch(
+                `${BACKEND_URL}/api/calls/${callId}/outcome`,
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    credentials: "include",
+                    body: JSON.stringify(payload)
+                }
+            );
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(data.detail || "Failed to save call outcome");
+            }
+
+            console.log("Outcome saved successfully:", data);
+            alert("Call outcome saved successfully!");
+
+        } catch (error) {
+            console.error("Error saving call outcome:", error);
+            alert(error.message);
+        }
+
+    });
+
+    updateOutcomeFields();
+    
 
 });

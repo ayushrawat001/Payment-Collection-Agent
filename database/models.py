@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Column, Boolean, String, Date, DateTime, Numeric, ForeignKey, Integer, Text
+from sqlalchemy import Column, Boolean, String, Date, DateTime, Numeric, ForeignKey, Integer, Text, Time
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.sql import func
 
@@ -23,6 +23,9 @@ class Customer(Base):
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    latest_callback_date = Column(Date, nullable=True)
+    latest_callback_time = Column(Time, nullable=True)
 
 
 
@@ -61,3 +64,7 @@ class Call(Base):
         DateTime(timezone=True),
         server_default=func.now()
     )
+
+    callback_date = Column(Date)
+    callback_time = Column(Time)
+    outcome_amount = Column(Numeric(12, 2))

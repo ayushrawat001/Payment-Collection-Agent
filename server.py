@@ -42,6 +42,9 @@ from database.connection import get_db, SessionLocal
 from database.models import Customer, Call
 from sqlalchemy.orm import Session
 from supabase import create_client
+from datetime import date, time as datetime_time
+from typing import Optional, Literal
+from decimal import Decimal
 
 
 
@@ -68,6 +71,7 @@ FRONTEND_ORIGINS = [
     "https://payment-collection-agent.onrender.com",
     "https://payment-collection-agent-1.onrender.com"
 ]
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=FRONTEND_ORIGINS,
@@ -108,6 +112,46 @@ class LoginRequest(BaseModel):
     username: str
     password: str
 
+class TranslationRequest(BaseModel):
+    messages: list[str]
+
+
+class SummaryRequest(BaseModel):
+    call_id: str
+    customer: dict
+    messages: list[dict]
+
+
+class OutcomeRequest(BaseModel):
+    outcome: Literal[
+        "promise_to_pay",
+        "callback_requested",
+        "paid_during_call",
+        "refused_to_pay",
+        "no_answer"
+    ]
+
+    promise_date: Optional[date] = None
+    promise_amount: Optional[float] = None
+
+    callback_date: Optional[date] = None
+    callback_time: Optional[datetime_time] = None
+
+    outcome_amount: Optional[float] = None
+    admin_notes: Optional[str] = None
+
+class CustomerUpload(BaseModel):
+    id: str
+    name: str
+    product: str
+    outstanding: Decimal
+    overdue: bool
+    overdue_amt: Decimal
+    due_date: date
+
+
+class CustomerUploadRequest(BaseModel):
+    customers: list[CustomerUpload]
 
 @app.post("/api/login")
 async def admin_login(
@@ -337,6 +381,46 @@ async def stream_tts_from_queue(
                 pass
 
 
+@app.post("/api/customers/upload")
+def upload_customers(
+    request: CustomerUploadRequest,
+    db: Session = Depends(get_db)
+):
+    try:
+        uploaded_customers = []
+
+        for customer_data in request.customers:
+            existing_customer = db.query(Customer).filter(
+                Customer.id == customer_data.id
+            ).first()
+
+            if existing_customer:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Customer ID {customer_data.id} already exists."
+                )
+
+            customer = Customer(**customer_data.model_dump())
+            db.add(customer)
+            uploaded_customers.append(customer_data.id)
+
+        db.commit()
+
+        return {
+            "message": "Customers uploaded successfully",
+            "uploaded_count": len(uploaded_customers),
+            "customer_ids": uploaded_customers
+        }
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 def fetch_customer(db: Session, cust_id: str):
 
     customer = db.query(Customer).filter(
@@ -383,16 +467,15 @@ def get_all_customers(db : Session = Depends(get_db)):
             "due_date": customer.due_date.isoformat() if customer.due_date else None,
             "latest_outcome": customer.latest_outcome,
             "latest_promise_date": customer.latest_promise_date.isoformat() if customer.latest_promise_date else None,
-            "latest_promise_amount": float(customer.latest_promise_amount) if customer.latest_promise_amount is not None else None
+            "latest_promise_amount": float(customer.latest_promise_amount) if customer.latest_promise_amount is not None else None,
+            "latest_callback_date": customer.latest_callback_date,
+            "latest_callback_time": customer.latest_callback_time
         })
 
     return {
         "customers": customer_list,
         "total": len(customer_list)
     }
-
-    
-     
 
 @app.post("/api/voice", dependencies=[Depends(require_admin)])
 async def voice_endpoint(
@@ -447,8 +530,10 @@ async def voice_endpoint(
             detail="Voice processing failed."
         )
 
+
 def calculate_avg(values):
     return round(sum(values) / len(values), 3) if values else None
+
 
 @app.get("/api/kpi/{call_id}", dependencies=[Depends(require_admin)])
 def get_kpi(call_id:str):
@@ -474,16 +559,6 @@ def get_kpi(call_id:str):
             "generation_avg": calculate_avg(kpis["tts"]["generation"])
         }
     }
-
-
-class TranslationRequest(BaseModel):
-    messages: list[str]
-
-
-class SummaryRequest(BaseModel):
-    call_id: str
-    customer: dict
-    messages: list[dict]
 
 
 @app.post("/api/generate-summary", dependencies=[Depends(require_admin)])
@@ -1346,6 +1421,172 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
         if active_tts_stop is not None:
             active_tts_stop.set()
         db.close()
+
+
+
+@app.post( "/api/calls/{call_id}/outcome",dependencies=[Depends(require_admin)] )
+def save_call_outcome(
+    call_id: str,
+    request: OutcomeRequest,
+    db: Session = Depends(get_db)
+):
+    try:
+        # 1. Validate call ID
+        try:
+            call_uuid = uuid.UUID(call_id)
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid call ID"
+            )
+
+        # 2. Find the call
+        call = db.query(Call).filter(
+            Call.call_id == call_uuid
+        ).first()
+
+        if not call:
+            raise HTTPException(
+                status_code=404,
+                detail="Call not found"
+            )
+
+        # 3. Validate outcome-specific fields
+        if request.outcome == "promise_to_pay":
+            if not request.promise_date or not request.promise_amount or request.promise_amount <= 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Promise date and valid amount are required"
+                )
+
+        elif request.outcome == "callback_requested":
+            if not request.callback_date or not request.callback_time:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Callback date and time are required"
+                )
+
+        elif request.outcome == "paid_during_call":
+            if not request.outcome_amount or request.outcome_amount <= 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Valid payment amount is required"
+                )
+
+        # 4. Save outcome in calls table
+        call.admin_outcome = request.outcome
+        call.admin_notes = request.admin_notes
+
+        # Clear old outcome-specific values
+        call.promise_date = None
+        call.promise_amount = None
+        call.callback_date = None
+        call.callback_time = None
+        call.outcome_amount = None
+
+        if request.outcome == "promise_to_pay":
+            call.promise_date = request.promise_date
+            call.promise_amount = request.promise_amount
+
+        elif request.outcome == "callback_requested":
+            call.callback_date = request.callback_date
+            call.callback_time = request.callback_time
+
+        elif request.outcome == "paid_during_call":
+            call.outcome_amount = request.outcome_amount
+
+        # 5. Find customer's latest call
+        latest_call = db.query(Call).filter(
+            Call.customer_id == call.customer_id
+        ).order_by(
+            Call.call_started_at.desc().nullslast(),
+            Call.call_id.desc()
+        ).first()
+
+        # 6. Update customer cache only if this is latest call
+        if latest_call and latest_call.call_id == call.call_id:
+
+            customer = db.query(Customer).filter(
+                Customer.id == call.customer_id
+            ).first()
+
+            if customer:
+                customer.latest_outcome = request.outcome
+
+                customer.latest_promise_date = (
+                    request.promise_date
+                    if request.outcome == "promise_to_pay"
+                    else None
+                )
+
+                customer.latest_promise_amount = (
+                    request.promise_amount
+                    if request.outcome == "promise_to_pay"
+                    else None
+                )
+
+                customer.latest_callback_date = (
+                    request.callback_date
+                    if request.outcome == "callback_requested"
+                    else None
+                )
+
+                customer.latest_callback_time = (
+                    request.callback_time
+                    if request.outcome == "callback_requested"
+                    else None
+                )
+
+        # 7. Commit both updates together
+        db.commit()
+
+        return {
+            "success": True,
+            "message": "Call outcome saved successfully",
+            "call_id": str(call.call_id),
+            "outcome": call.admin_outcome
+        }
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except Exception as e:
+        db.rollback()
+        print("Save outcome error:", repr(e))
+
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to save call outcome"
+        )
+
+@app.get("/api/calls/{call_id}/outcome")
+def get_call_outcome(
+    call_id: str,
+    db: Session = Depends(get_db)
+):
+    try:
+        call_uuid = uuid.UUID(call_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid call ID")
+
+    call = db.query(Call).filter(
+        Call.call_id == call_uuid
+    ).first()
+
+    if not call:
+        raise HTTPException(status_code=404, detail="Call not found")
+
+    return {
+        "call_id": str(call.call_id),
+        "admin_outcome": call.admin_outcome,
+        "admin_notes": call.admin_notes,
+        "promise_date": call.promise_date,
+        "promise_amount": float(call.promise_amount) if call.promise_amount is not None else None,
+        "callback_date": call.callback_date,
+        "callback_time": call.callback_time,
+        "outcome_amount": float(call.outcome_amount) if call.outcome_amount is not None else None
+    }
 
 app.mount(
     "/",
