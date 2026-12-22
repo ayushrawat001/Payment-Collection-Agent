@@ -20,9 +20,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from voice_agent import (
     process_audio,
     generate_opening_audio,
-    transcribe_audio,
     classify_identity,
-    generate_speech_response,
     generate_streaming_tts,
     stream_speech_response,
     translate_messages,

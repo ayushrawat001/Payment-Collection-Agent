@@ -378,6 +378,7 @@ def process_audio(
                 Do not repeat loan details, outstanding amounts, or due dates unnecessarily.
                 Politely ask when the customer expects to be able to pay, if appropriate.
                 Never promise an extension, installment plan, or waiver unless company policy allows it.
+                
                 ### Customer asks why they are being called
                 Respond politely:
                 "माफ़ कीजिए जी, मेरा उद्देश्य आपको परेशान करना नहीं है। मैं आपको आपके लोन के ओवरड्यू पेमेंट की याद दिलाने के लिए कॉल कर रही हूँ।"
@@ -524,7 +525,7 @@ def process_audio(
                     boundary = next(
                         (
                             i for i, char in enumerate(pending_text)
-                            if char in ".,!?।\n"
+                            if char in ".!?।\n"
                         ),
                         None
                     )
