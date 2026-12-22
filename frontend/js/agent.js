@@ -31,6 +31,7 @@ let showEnglishBtn;
 let muteBtn;
 
 let isMuted = false;
+let callEnding = false;
 
 // Get customer ID from the URL
 const params = new URLSearchParams(window.location.search);
@@ -155,6 +156,7 @@ function stopCallTimer() {
 
 
 async function startRecording() {
+    callEnding = false;
     try {
         stream = await navigator.mediaDevices.getUserMedia({
             audio:{
@@ -260,6 +262,7 @@ async function startRecording() {
         audioSocket.binaryType = "arraybuffer";
         audioSocket.onmessage = async (event) => {
 
+            callEnding = false;
             // 1. Handle binary MP3 audio chunks
             if (event.data instanceof ArrayBuffer) {
                 receiveAudioChunk(event.data);
@@ -521,6 +524,7 @@ async function startRecording() {
 // Stop recording
 async function stopRecording() {
 
+    callEnding = true;
     // Immediately stop call timer
     stopCallTimer();
 

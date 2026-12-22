@@ -836,7 +836,7 @@ async def get_call_recording(
         )
 
 
-async def send_opening_audio_stream(websocket, opening_result, send_lock):
+async def send_opening_audio_stream(websocket, opening_result, send_lock, stop_event=None):
 
     loop = asyncio.get_running_loop()
 
@@ -854,6 +854,8 @@ async def send_opening_audio_stream(websocket, opening_result, send_lock):
 
     def stream_and_send():
         for chunk in opening_result["audio_stream"]:
+            if stop_event and stop_event.is_set():
+                break
 
             future = asyncio.run_coroutine_threadsafe(
                 send_audio_chunk(chunk),
@@ -880,7 +882,7 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
         return 
     await websocket.accept()
     send_lock = asyncio.Lock()
-    active_tts_stop = None
+    active_tts_stop = threading.Event()
 
     db = SessionLocal()
 
@@ -989,10 +991,13 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
                 customer
             )
 
-            await send_opening_audio_stream(
-                websocket,
-                opening_result,
-                send_lock
+            opening_task = asyncio.create_task(
+                send_opening_audio_stream(
+                    websocket,
+                    opening_result,
+                    send_lock,
+                    active_tts_stop
+                )
             )
 
             while True:
