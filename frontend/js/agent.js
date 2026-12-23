@@ -262,7 +262,7 @@ async function startRecording() {
         audioSocket.binaryType = "arraybuffer";
         audioSocket.onmessage = async (event) => {
 
-            callEnding = false;
+            if (callEnding) return;
             // 1. Handle binary MP3 audio chunks
             if (event.data instanceof ArrayBuffer) {
                 receiveAudioChunk(event.data);

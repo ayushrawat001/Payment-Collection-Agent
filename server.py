@@ -887,6 +887,7 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
     db = SessionLocal()
 
     call_id = str(uuid.uuid4())
+    conversation_history = []
 
     call_kpis[call_id] = {
         "stt": {
@@ -1036,6 +1037,7 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
 
                         if not speech_started:
                             speech_confirmation_count += 1
+                            print("speech detect")
                             temp_utterance_buffer.append(vad_chunk)
 
                             if speech_confirmation_count >= SPEECH_CONFIRMATION_LIMIT:
@@ -1343,7 +1345,8 @@ async def audio_websocket(websocket: WebSocket, cust_id:str):
                                     customer_message=customer_message,
                                     stt_latencies=stt_latencies,
                                     llm_start_time=llm_start_time,
-                                    on_text_segment=on_text_segment
+                                    on_text_segment=on_text_segment,
+                                    messages=conversation_history
                                 )
                             )
 
